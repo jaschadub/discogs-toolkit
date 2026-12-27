@@ -46,6 +46,20 @@ Discogs' API has no past sales. They come from the public page of each release, 
 
 Discogs treats a listing with a new price as newly posted.
 
+## Orders
+
+You can ask, for example:
+
+> What do I need to ship?
+>
+> Tell the buyer of order 12345-67 that it goes out tomorrow.
+>
+> Mark it as shipped with this USPS tracking number.
+
+Discogs tells the buyer about every status change, and setting a shipping price sends an invoice. None of that can be taken back, so you see the exact change and message first, and nothing is sent until you approve it.
+
+Orders are read from Discogs each time. Buyers' addresses aren't stored on your computer. Before a change, a record of the order without the address is saved with your backups, and what you sent is added to the change log. That record can't undo anything.
+
 ## Commands
 
 You can also run the script yourself:
@@ -65,13 +79,16 @@ python3 skills/discogs-toolkit/scripts/seller.py COMMAND
 | `price LISTING_ID:PRICE ...` | Change prices |
 | `edit LISTING_ID ...` | Change condition, comments, location, offers or quantity |
 | `publish`, `unpublish`, `delete` | Put on sale, take off sale, or delete |
+| `orders`, `orders --to-ship` | List your orders, or only the paid ones that haven't shipped |
+| `order ORDER_ID` | Show an order with its address and messages |
+| `order-update ORDER_ID ...` | Change the status, send a message, set shipping or add tracking |
 | `backup`, `restore FILE` | Save or put back your listings |
 
-Commands that change Discogs preview first and need `--yes`. They back up all your current listings before the first change. Listings are read 100 per request, so with 5,000 of them that takes about a minute.
+Commands that change Discogs preview first and need `--yes`. They back up all your current listings before the first change, or record the orders for `order-update`. Listings are read 100 per request, so with 5,000 of them that takes about a minute.
 
 ## Good to know
 
 - Any currency Discogs supports works. Prices are only compared with figures in the same currency.
 - Sold listings can't be edited, so they are never changed or listed again.
 - The payout leaves out the Discogs fee on shipping and what your payment provider charges.
-- Orders, shipping, messages to buyers and tax are not covered.
+- Paying refunds, buying shipping labels, feedback and tax are not covered.

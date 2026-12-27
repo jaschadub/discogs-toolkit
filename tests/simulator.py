@@ -52,6 +52,9 @@ class Discogs:
         self.currency = "USD"
         self.unverified = False  # a new seller, whose published listings stay Pending
         self.listings = {}
+        self.orders = {}
+        self.entries = []
+        self.messages = []
 
     def full(self, item):
         return {**item, "basic_information": self.releases[item["id"]]}
@@ -86,6 +89,18 @@ class Discogs:
         if parts[:2] == ["marketplace", "fee"]:
             assert "." in parts[2], "Discogs answers 404 to a price without decimals"
             return 200, {"value": round(float(parts[2]) * 0.09, 2), "currency": parts[3]}
+        if parts[:2] == ["marketplace", "orders"]:
+            return self.order(method, parts[2:], query, body)
+        if parts[0] in ("artists", "labels"):
+            source = {"id": int(parts[1]), "name": "Miles Davis"}
+            return 200, self.page(self.entries, "releases", query) if parts[2:] else source
+        if parts[0] == "masters":
+            versions = [r for r in self.releases.values() if r["master_id"] == int(parts[1])]
+            if not parts[2:]:
+                return 200, {"title": versions[0]["title"], "artists": versions[0]["artists"],
+                             "year": 1959}
+            return 200, self.page([{"id": r["id"], "released": str(r["year"]), "country": "US"}
+                                   for r in versions], "versions", query)
         if parts[:2] == ["marketplace", "listings"]:
             return self.listing(method, parts[2:], body)
         assert parts[:2] == ["users", "tester"], path
@@ -151,6 +166,28 @@ class Discogs:
         else:
             item.update(body)
         return 204, None
+
+    def order(self, method, rest, query, body):
+        if not rest:
+            status = query.get("status", [None])[0]
+            rows = [o for o in self.orders.values() if status in (None, o["status"])]
+            return 200, self.page(rows, "orders", query)
+        order = self.orders.get(rest[0])
+        if not order:
+            return 404, {"message": "The requested order was not found."}
+        if method == "GET":
+            return 200, self.page(self.messages, "messages", query) if rest[1:] else order
+        if "status" in body:
+            assert body["status"] in order["next_status"] and "shipping" not in body
+            order["status"] = body["status"]
+        if "shipping" in body:
+            order["shipping"]["value"], order["status"] = body["shipping"], "Invoice Sent"
+        order.update({k: v for k, v in body.items() if k == "tracking"})
+        if "message" in body:
+            assert rest[1:] == ["messages"]
+            self.messages.insert(0, {"message": body["message"], "timestamp": "2026-12-27T10:00",
+                                     "from": {"username": "tester"}, "type": "message"})
+        return 200, order
 
     def listing(self, method, rest, body):
         if not rest:

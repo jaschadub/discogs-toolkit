@@ -1,4 +1,5 @@
 """End-to-end tests of seller.py against a simulated Discogs API."""
+import gzip
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -208,6 +209,92 @@ class SellerTest(SimulatorTest):
         del self.api.listings[listing_id]
         self.run_cli("restore", name, "--yes")
         self.assertEqual([x["status"] for x in self.api.listings.values()], ["Draft"])
+
+    def add_order(self, number, status="Payment Received", seller="tester"):
+        order_id = f"77-{number}"
+        self.api.orders[order_id] = {
+            "id": order_id, "status": status, "created": f"2026-12-{number:02}T10:00:00-08:00",
+            "next_status": ["Shipped", "Refund Sent"], "seller": {"username": seller},
+            "buyer": {"username": "buyer"}, "total": {"value": 25.0, "currency": "USD"},
+            "shipping": {"value": 5.0, "currency": "USD", "method": "Standard"},
+            "fee": {"value": 2.25, "currency": "USD"}, "shipping_address": "1 Secret Street",
+            "items": [{"id": 501, "release": {"id": 1, "description": "Kind Of Blue"},
+                       "price": {"value": 20.0, "currency": "USD"},
+                       "media_condition": VGP, "sleeve_condition": VGP}]}
+        return order_id
+
+    def test_orders_are_shown_but_not_stored(self):
+        for number, status in ((3, "Payment Received"), (1, "In Progress"), (2, "Shipped")):
+            self.add_order(number, status)
+        self.assertEqual([x["order_id"] for x in self.run_json("orders")],
+                         ["77-3", "77-2", "77-1"])
+        self.assertEqual([x["order_id"] for x in self.run_json("orders", "--to-ship")],
+                         ["77-1", "77-3"])
+        output = self.run_cli("order", "77-3")
+        for text in ("1 Secret Street", "Kind Of Blue", "20.00 USD", "Can change to: Shipped"):
+            self.assertIn(text, output)
+        self.assertIn("not found", self.run_cli("order", "77-9", ok=False))
+        self.assertIn("not an order id", self.run_cli("order", "../x", ok=False))
+        self.assertEqual(self.writes(), [])
+        self.assertNotIn(b"Secret", (Path(self.home.name) / "collection.db").read_bytes())
+
+    def test_order_status_and_message(self):
+        first, second = self.add_order(1), self.add_order(2)
+        change = ("order-update", first, second, "--status", "Shipped", "--message", "On its way")
+        output = self.run_cli(*change)
+        self.assertIn("On its way", output)
+        self.assertIn("can't be taken back", output)
+        self.assertEqual(self.writes(), [])
+        self.run_cli(*change, "--yes")
+        body = {"message": "On its way", "status": "Shipped"}
+        self.assertEqual(self.writes(), [
+            ("POST", f"/marketplace/orders/{x}/messages", body) for x in (first, second)])
+        backup, = self.backups()
+        self.assertNotIn(b"Secret", gzip.decompress(backup.read_bytes()))
+        for script in ("seller.py", "discogs.py"):
+            self.assertIn("can't be undone",
+                          self.run_cli("restore", backup.name, script=script, ok=False))
+
+    def test_order_shipping_and_tracking(self):
+        order_id = self.add_order(1, "New Order")
+        self.assertIn("INVOICE", self.run_cli("order-update", order_id, "--shipping", "7.5"))
+        self.run_cli("order-update", order_id, "--shipping", "7.5", "--yes")
+        self.run_cli("order-update", order_id, "--tracking", "9400", "--carrier", "USPS", "--yes")
+        self.run_cli("order-update", order_id, "--status", "Shipped", "--yes")
+        path = f"/marketplace/orders/{order_id}"
+        self.assertEqual(self.writes(), [
+            ("POST", path, {"shipping": 7.5}),
+            ("POST", path, {"tracking": {"number": "9400", "carrier": "USPS"}}),
+            ("POST", path, {"status": "Shipped"})])
+        self.assertIn("can't be changed",
+                      self.run_cli("order-update", order_id, "--shipping", "9", ok=False))
+
+    def test_order_updates_that_are_refused(self):
+        order_id, bought = self.add_order(1), self.add_order(2, seller="someone")
+        for arguments, reason in (
+                ((order_id, "--status", "New Order"), "can only change to: Shipped"),
+                ((bought, "--status", "Shipped"), "not the seller"),
+                ((order_id,), "Say what to do"),
+                ((order_id, "--message", " "), "empty"),
+                ((order_id, "--shipping", "5", "--status", "Shipped"), "by themselves"),
+                ((order_id, "--shipping", "-5"), "above zero")):
+            self.assertIn(reason, self.run_cli("order-update", *arguments, "--yes", ok=False))
+        self.assertEqual(self.writes(), [])
+
+    def test_order_update_stops_when_one_fails(self):
+        first, second = self.add_order(1), self.add_order(2)
+        original = self.api.order
+
+        def failing(method, rest, query, body):
+            if method == "POST" and rest[0] == second:
+                return 500, {"message": "oops"}
+            return original(method, rest, query, body)
+        self.api.order = failing
+        output = self.run_cli("order-update", first, second, "--status", "Shipped", "--yes",
+                              ok=False)
+        self.assertIn("Updated 1 of 2", output)
+        self.assertIn(f"Not confirmed: {second}", output)
+        self.assertEqual(len(self.writes()), 2)
 
     def test_collection_backup_is_not_a_listing_backup(self):
         self.run_cli("backup", script="discogs.py")

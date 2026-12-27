@@ -1,6 +1,6 @@
 ---
 name: discogs-toolkit
-description: Track, search, edit and analyze the user's Discogs record collection and wantlist. Use for questions about records, vinyl, CDs or tapes they own or want, such as "do I own this", "what should I play", "how many jazz LPs do I have", "what is my collection worth" or "what changed", for photos of record covers, labels, barcodes or price tags, for checking whether a price in a shop is good while digging, for listing records for sale, pricing them or checking the prices of a seller's inventory, and for adding, removing, moving, rating, grading or annotating records on Discogs.
+description: Track, search, edit and analyze the user's Discogs record collection and wantlist. Use for questions about records, vinyl, CDs or tapes they own or want, such as "do I own this", "what should I play", "how many jazz LPs do I have", "what is my collection worth" or "what changed", for photos of record covers, labels, barcodes or price tags, for checking whether a price in a shop is good while digging, for listing records for sale, pricing them or checking the prices of a seller's inventory, for Discogs orders and messages to buyers, for what is missing by an artist or on a label, and for adding, removing, moving, rating, grading or annotating records on Discogs.
 license: MIT
 compatibility: Needs Python 3.9 or later and network access to api.discogs.com.
 ---
@@ -35,9 +35,13 @@ The scripts need to reach api.discogs.com and to write to their data folder in t
 | Something to play | `search --genre jazz --sort random --limit 3` |
 | Their wantlist | `search --wants` |
 | Tracklist and details | `show RELEASE_ID` |
+| What they're missing by an artist or on a label | `artist "Bobbi Humphrey" --missing`, `label "Flying Dutchman" --missing --year 1969-1975` |
+| Every pressing of an album | `versions MASTER_ID`, or `versions RELEASE_ID --release`, with `--format Vinyl --country US` |
 | A record they may not own | `find --artist "Can" --title "Tago Mago"`, or `--barcode`, `--catno` |
 
 `find` searches all of Discogs and marks what the user already owns, wants, or owns in another version. "Do I own this" needs `search` first. If it finds nothing, try fewer words before you say no.
+
+`artist` and `label` list one row per album. Their `status` is `own`, `own same title` (another entry with the same artist and title, which can also be a single named after the album), `want` or empty. If other artists share the name, it says so: check that it picked the right one. Big labels have hundreds of thousands of entries and only the first 2,000 are read, so for those use `find --label NAME --type master --year 1972`, and say when a list is incomplete. An artist's list also includes singles, promos and unofficial releases, so pick out what the user cares about instead of calling all of it missing.
 
 ## Photos and shop prices
 
@@ -45,7 +49,7 @@ When the user sends photos of records, or asks whether a price is good, read [re
 
 ## Selling
 
-When the user wants to sell records, price them for sale, or review their Discogs listings, read [references/selling.md](references/selling.md) first. It uses a second script, `scripts/seller.py`. New listings are always drafts, and putting them on sale needs its own approval.
+When the user wants to sell records, price them for sale, review their Discogs listings, or handle orders and buyers, read [references/selling.md](references/selling.md) first. It uses a second script, `scripts/seller.py`. New listings are always drafts, and putting them on sale needs its own approval. Changing an order or messaging a buyer can't be undone, so each one needs approval of the exact text.
 
 ## Analyze
 

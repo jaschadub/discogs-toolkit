@@ -1,6 +1,6 @@
 # Usage
 
-This page covers your collection. For listings, see [Selling](selling.md).
+This page covers your collection. For listings and orders, see [Selling](selling.md).
 
 Ask your assistant for what you want, and it picks the command. You can also run the script yourself:
 
@@ -20,6 +20,9 @@ Add `--help` after any command to see all of its options.
 | `search [WORDS]` | Search your collection, or your wantlist with `--wants` |
 | `show RELEASE_ID` | Show one release with its tracklist and your copies |
 | `find [WORDS]` | Search all of Discogs and mark what you own |
+| `artist NAME` | List an artist's records and mark what you own. `--missing` leaves those out |
+| `label NAME` | The same for a label |
+| `versions MASTER_ID` | List every pressing of an album, or use `versions RELEASE_ID --release` |
 | `stats` | Count records by decade, genre, style, format, artist, label and year added |
 | `check [REPORT]` | List `duplicates`, `versions`, `ungraded`, `unrated`, `uncategorized` or `wanted` records |
 | `prices` | Fetch marketplace prices for your records |
@@ -30,7 +33,7 @@ Add `--help` after any command to see all of its options.
 | `export FILE.csv` | Write the collection to a CSV file |
 | `backup` | Save a full backup now. `--list` shows them, and `--folder PATH` chooses where they go |
 
-`search`, `show`, `find`, `stats`, `check`, `value`, `deal`, `history`, `sql` and `backup --list` accept `--json`.
+`search`, `show`, `find`, `artist`, `label`, `versions`, `stats`, `check`, `value`, `deal`, `history`, `sql` and `backup --list` accept `--json`.
 
 ## Filters
 
@@ -53,6 +56,16 @@ discogs.py search --genre jazz --year 1955-1965 --sort year
 discogs.py search --genre jazz --sort random --limit 3
 discogs.py stats --genre rock --by label --by decade
 ```
+
+## Finding gaps
+
+```
+discogs.py artist "Bobbi Humphrey" --missing
+discogs.py label "Flying Dutchman" --missing --year 1969-1975
+discogs.py versions 617727 --release --format Vinyl
+```
+
+`artist` and `label` show one row per album. "Own same title" means you have a different entry with the same artist and title, usually another pressing. `artist` leaves out records the artist only appears on or worked on, unless you add `--all-roles`. Both read up to 2,000 entries from Discogs, and say so when there are more. Raise that with `--read`.
 
 ## Commands that edit your Discogs account
 

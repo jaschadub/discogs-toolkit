@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Draft, price and manage Discogs marketplace listings.
+"""Draft, price and manage Discogs marketplace listings and orders.
 
 Works beside discogs.py and shares its login, database and backups. New listings are
 always created as drafts, so nothing goes on sale without the separate 'publish' command.
 Every command that changes Discogs previews first and needs --yes, and backs up all
-current listings before the first change.
+current listings before the first change. Order updates reach the buyer and can't be undone.
 """
 import argparse
 import csv
 import json
 import math
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -23,6 +24,13 @@ from discogs import (
 EDITABLE = ("For Sale", "Draft", "Expired")
 # Published listings of a new seller are Pending until Discogs has checked their identity.
 STATUSES = (*EDITABLE, "Pending")
+ORDER_STATUSES = (
+    "New Order", "Buyer Contacted", "Invoice Sent", "Payment Pending", "Payment Received",
+    "In Progress", "Shipped", "Refund Sent", "Cancelled (Non-Paying Buyer)",
+    "Cancelled (Item Unavailable)", "Cancelled (Per Buyer's Request)")
+TO_SHIP = ("Payment Received", "In Progress")
+CARRIERS = ("UPS", "USPS", "DHL", "Deutsche Post", "La Poste", "Royal Mail", "PostNL",
+            "DHL Germany", "Other")
 SLEEVES = (*dict.fromkeys(GRADES.values()), "Generic", "Not Graded", "No Cover")
 CLEAN = (GRADES["M"], GRADES["NM"])
 WORN = (GRADES["VG"], GRADES["G+"], GRADES["G"], GRADES["F"], GRADES["P"])
@@ -654,6 +662,8 @@ def cmd_backup(args, db):
 
 def cmd_restore(args, db):
     backup = load_backup(args.file, db)
+    if "orders" in backup:
+        raise Failure("That is only a record of orders. Changes to orders can't be undone.")
     if "listings" not in backup:
         raise Failure("That backup holds a collection. Use 'discogs.py restore' for it.")
     client, username = connect(db)
@@ -725,6 +735,161 @@ def cmd_restore(args, db):
                        (listing_id, created["listing_id"]))
     print(f"Restored {len(plan)} listing(s).")
     cmd_sync(args, db)
+
+
+# --------------------------------------------------------------------- orders
+
+
+def order_money(amount):
+    amount = amount or {}
+    return money(amount.get("value"), amount.get("currency") or "")
+
+
+def cmd_orders(args, db):
+    """Orders are read live and never stored, as they hold buyers' personal details."""
+    client, _ = connect(db)
+    statuses = list(TO_SHIP) if args.to_ship else args.status or [None]
+    since = None
+    if args.since:
+        try:
+            since = datetime.strptime(args.since, "%Y-%m-%d").strftime("%Y-%m-%dT00:00:00Z")
+        except ValueError:
+            raise Failure("--since must be a date such as 2026-12-01") from None
+    orders = {}
+    for status in statuses:
+        rows, _ = client.pages("/marketplace/orders", "orders", status=status,
+                               created_after=since, sort="created", sort_order="desc")
+        orders.update({row["id"]: row for row in rows})
+    rows = [{
+        "order_id": o["id"], "created": (o.get("created") or "")[:10], "status": o["status"],
+        "buyer": (o.get("buyer") or {}).get("username"), "items": len(o.get("items") or []),
+        "total": (o.get("total") or {}).get("value"),
+        "currency": (o.get("total") or {}).get("currency"),
+        "last_activity": (o.get("last_activity") or "")[:10],
+    } for o in orders.values()]
+    rows.sort(key=lambda r: r["created"], reverse=not args.to_ship)  # ship the oldest first
+    shown = rows[: args.limit] if args.limit else rows
+    emit(args, shown, ["order_id", "created", "status", "buyer", "items", "total", "currency",
+                       "last_activity"], f"{len(rows)} orders, showing {len(shown)}")
+
+
+def order_path(order_id):
+    if not re.fullmatch(r"\d+-\d+", order_id):
+        raise Failure(f"'{order_id}' is not an order id. They look like 12345-67.")
+    return f"/marketplace/orders/{order_id}"
+
+
+def cmd_order(args, db):
+    client, _ = connect(db)
+    path = order_path(args.order_id)
+    order = client.get(path)
+    messages, _ = client.pages(f"{path}/messages", "messages")
+    if args.json:
+        print(json.dumps({**order, "messages": messages}, ensure_ascii=False, indent=1))
+        return
+    shipping = order.get("shipping") or {}
+    print(f"Order {order['id']}, {order['status']}, placed {(order.get('created') or '')[:10]}")
+    print(f"https://www.discogs.com/sell/order/{order['id']}")
+    print(f"Buyer: {(order.get('buyer') or {}).get('username')}")
+    for item in order.get("items") or []:
+        print(f"  {(item.get('release') or {}).get('description')}, {order_money(item.get('price'))}, "
+              f"media {item.get('media_condition')}, sleeve {item.get('sleeve_condition')} "
+              f"[listing {item['id']}]")
+    print(f"Shipping: {order_money(shipping)}" + (f", {shipping['method']}"
+                                                  if shipping.get("method") else ""))
+    print(f"Total: {order_money(order.get('total'))}. Discogs fee: {order_money(order.get('fee'))}")
+    tracking = order.get("tracking") or {}
+    if tracking.get("number"):
+        print(f"Tracking: {tracking.get('carrier') or ''} {tracking['number']}")
+    print(f"Ship to:\n{order.get('shipping_address') or 'no address given'}")
+    if order.get("additional_instructions"):
+        print(f"Buyer's instructions: {order['additional_instructions']}")
+    print(f"Can change to: {', '.join(order.get('next_status') or []) or 'nothing'}")
+    print("\nMessages, newest first")
+    for message in messages:
+        sender = (message.get("from") or {}).get("username") or message.get("type")
+        print(f"- {(message.get('timestamp') or '')[:16]} {sender}: {message.get('message')}")
+
+
+def cmd_order_update(args, db):
+    """Change a status, send a message, invoice shipping or add tracking. All reach the buyer."""
+    if not (args.status or args.message or args.shipping or args.tracking):
+        raise Failure("Say what to do: --status, --message, --shipping or --tracking")
+    if (args.shipping or args.tracking) and (args.status or args.message
+                                             or (args.shipping and args.tracking)):
+        raise Failure("Discogs takes --shipping and --tracking only by themselves")
+    if (args.shipping or args.tracking) and len(args.order_ids) > 1:
+        raise Failure("--shipping and --tracking are for one order at a time")
+    if args.carrier and not args.tracking:
+        raise Failure("--carrier needs --tracking")
+    text = sys.stdin.read() if args.message == "-" else args.message or ""
+    text = text.strip()
+    if args.message and not text:
+        raise Failure("The message is empty")
+
+    client, username = connect(db)
+    orders, plan = [], []
+    for order_id in dict.fromkeys(args.order_ids):
+        order = client.get(order_path(order_id))
+        if (order.get("seller") or {}).get("username") != username:
+            raise Failure(f"You are not the seller of order {order_id}")
+        buyer = (order.get("buyer") or {}).get("username")
+        does = []
+        if args.status:
+            if args.status not in (order.get("next_status") or []):
+                raise Failure(f"Order {order_id} is '{order['status']}' and can only change to: "
+                              f"{', '.join(order.get('next_status') or []) or 'nothing'}")
+            does.append(f"status {order['status']} -> {args.status}, and Discogs tells {buyer}")
+        if text:
+            does.append(f"send {buyer} this message:\n    " + text.replace("\n", "\n    "))
+        if args.shipping:
+            price = args.shipping.strip()
+            amount = 0.0 if price in ("0", "0.00") else positive(price, "shipping")
+            if order["status"].startswith(("Cancelled", "Payment Received", "Shipped")):
+                raise Failure(f"Shipping can't be changed on an order that is '{order['status']}'")
+            currency = (order.get("total") or {}).get("currency") or ""
+            does.append(f"shipping {order_money(order.get('shipping'))} -> "
+                        f"{money(amount, currency)}, and INVOICE {buyer}")
+        if args.tracking:
+            does.append(f"tracking number {args.carrier or ''} {args.tracking}".replace("  ", " "))
+        orders.append(order)
+        plan.append(f"Order {order_id}: " + "; ".join(does))
+    if not confirm(args, plan):
+        print("What reaches a buyer can't be taken back, and a backup can't undo it.")
+        return
+    # The standing rule is a record before every change. Addresses are left out of it.
+    private = ("shipping_address", "additional_instructions")
+    write_backup(client, username, db, "seller order update", f"{len(orders)} order(s), for the "
+                 "record", {"orders": [{k: v for k, v in o.items() if k not in private}
+                                       for o in orders]})
+    done = 0
+    try:
+        for order in orders:
+            path = f"/marketplace/orders/{order['id']}"
+            if text:
+                body = {"message": text, **({"status": args.status} if args.status else {})}
+                client.request("POST", f"{path}/messages", body=body)
+            elif args.status:
+                body = {"status": args.status}
+                client.request("POST", path, body=body)
+            elif args.shipping:
+                body = {"shipping": amount}
+                client.request("POST", path, body=body)
+            else:
+                body = {"tracking": {"number": args.tracking,
+                                     **({"carrier": args.carrier} if args.carrier else {})}}
+                client.request("POST", path, body=body)
+            done += 1
+            with db:
+                log_change(db, "seller", "order updated", None, None,
+                           {"status": order["status"]}, body)
+                db.execute("UPDATE changes SET title = ? WHERE id = last_insert_rowid()",
+                           (f"Order {order['id']}",))
+    finally:
+        print(f"Updated {done} of {len(orders)} order(s).")
+        if done < len(orders):
+            print(f"Not confirmed: {', '.join(o['id'] for o in orders[done:])}. Look at the first "
+                  "of them with 'order' before trying again, so the buyer isn't told twice.")
 
 
 # --------------------------------------------------------------- command line
@@ -805,6 +970,27 @@ def build_parser():
     sub = command("restore", cmd_restore, "Put listings back to how a backup has them", edit=50)
     sub.add_argument("file", help="a file name from 'discogs.py backup --list'")
     sub.add_argument("ids", nargs="*", help="only these listing ids")
+
+    sub = command("orders", cmd_orders, "List your orders, newest first", output=True)
+    sub.add_argument("--to-ship", action="store_true",
+                     help="only paid orders that haven't shipped, oldest first")
+    sub.add_argument("--status", action="append", metavar="STATUS",
+                     help="such as 'New Order' or 'Payment Pending'; can be repeated",
+                     choices=[*ORDER_STATUSES, "Cancelled", "Merged", "Order Changed",
+                              "Cancelled (Refund Received)"])
+    sub.add_argument("--since", help="only orders placed on or after this date")
+    sub.add_argument("--limit", type=int, default=50, help="default 50, 0 for all")
+    sub = command("order", cmd_order, "Show one order with its address and messages", output=True)
+    sub.add_argument("order_id")
+    sub = command("order-update", cmd_order_update,
+                  "Change an order or message its buyer; this can't be undone", edit=10)
+    sub.add_argument("order_ids", nargs="+", metavar="ORDER_ID")
+    sub.add_argument("--status", metavar="STATUS", choices=ORDER_STATUSES,
+                     help="one that 'order' lists under 'Can change to'")
+    sub.add_argument("--message", help="text for the buyer, or - to read it from stdin")
+    sub.add_argument("--shipping", help="set the shipping price, which invoices the buyer")
+    sub.add_argument("--tracking", help="tracking number")
+    sub.add_argument("--carrier", choices=CARRIERS)
     return parser
 
 

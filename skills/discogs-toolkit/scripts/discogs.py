@@ -26,7 +26,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 API = os.environ.get("DISCOGS_API", "https://api.discogs.com").rstrip("/")
 USER_AGENT = f"DiscogsToolkit/{VERSION}"
 PER_PAGE = 100
@@ -227,7 +227,9 @@ class Client:
                 if refused_by_proxy:
                     hint = ". This environment's network settings must allow api.discogs.com"
                 elif method != "GET":
-                    hint = ". The change may or may not have been saved: run 'sync' to check"
+                    hint = (". The change may or may not have been saved: "
+                            + ("look at the order before trying again" if "/orders/" in path
+                               else "run 'sync' to check"))
                 else:
                     hint = f". {SANDBOX_HINT}"
                 raise Failure(f"Could not reach Discogs: {reason}{hint}") from None
@@ -859,6 +861,8 @@ def plan_restore(db, backup, account, only):
 
 def cmd_restore(args, db):
     backup = load_backup(args.file, db)
+    if "orders" in backup:
+        raise Failure("That is only a record of orders. Changes to orders can't be undone.")
     if "items" not in backup:
         raise Failure("That backup holds listings for sale. Use 'seller.py restore' for it.")
     client, username = connect(db)
@@ -1120,6 +1124,160 @@ def cmd_find(args, db):
         })
     emit(args, rows, ["id", "title", "year", "country", "format", "label", "catno", "status"],
          f"{data['pagination']['items']} matches on Discogs, showing {len(rows)}")
+
+
+def album_key(artist, title):
+    """The same album under other ids has the same artist and title, more or less."""
+    artist = " ".join(clean_name(part.strip(" *")) for part in (artist or "").split(","))
+    return " ".join(fold(artist).split()), " ".join(fold(title).split())
+
+
+class Owned:
+    """What the local copy says about a release, a master, or an artist and title."""
+
+    def __init__(self, db):
+        rows = db.execute("SELECT DISTINCT r.* FROM items JOIN releases r USING (release_id)")
+        rows = rows.fetchall()
+        self.releases = {r["release_id"] for r in rows}
+        self.masters = {r["master_id"] for r in rows if r["master_id"]}
+        self.albums = {album_key(r["artist"], r["title"]) for r in rows}
+        wants = db.execute("SELECT w.release_id, r.master_id FROM wants w"
+                           " LEFT JOIN releases r USING (release_id)").fetchall()
+        self.wants = {r["release_id"] for r in wants}
+        self.wanted_masters = {r["master_id"] for r in wants if r["master_id"]}
+
+    def status(self, hit, kind="release"):
+        user = (hit.get("stats") or {}).get("user") or {}
+        if kind == "master":
+            own, want = hit["id"] in self.masters, hit["id"] in self.wanted_masters
+        else:
+            own, want = hit["id"] in self.releases, hit["id"] in self.wants
+        if own or user.get("in_collection"):
+            return "own"
+        if album_key(hit.get("artist"), hit.get("title")) in self.albums:
+            return "own same title"
+        return "want" if want or user.get("in_wantlist") else ""
+
+
+def resolve(client, text, kind):
+    """Turn a name into an id. Discogs numbers the others that share a name, as in 'Can (2)'."""
+    if text.isdigit():
+        return int(text)
+    hits = client.get("/database/search", type=kind, q=text, per_page=50, page=1)["results"]
+    same = [h for h in hits if fold(clean_name(h["title"])) == fold(clean_name(text))]
+    exact = [h for h in same if fold(h["title"]) == fold(text)]
+    if len(same) == 1:
+        return same[0]["id"]
+    if len(exact) == 1:
+        if clean_name(text) == text:
+            progress(f"{len(same) - 1} more on Discogs share the name {text}. If this is the wrong "
+                     f"one, choose with 'find \"{text}\" --type {kind}' and pass the id.")
+        return exact[0]["id"]
+    if not hits:
+        raise Failure(f"No {kind} called '{text}' on Discogs")
+    choices = "\n".join(f"  {h['id']}  {h['title']}  https://www.discogs.com/{kind}/{h['id']}"
+                        for h in (same or hits)[:15])
+    raise Failure(f"Which {kind}? Run this again with one of these ids:\n{choices}")
+
+
+def read_entries(client, path, most, stop=None, **params):
+    """Read up to 'most' rows of a list that can be very long. Return them and the total."""
+    rows, page = [], 1
+    while True:
+        data = client.get(path, page=page, per_page=PER_PAGE, **params)
+        rows += data["releases"]
+        paging = data["pagination"]
+        done = page >= paging["pages"] or (stop and stop(data["releases"]))
+        if done or len(rows) >= most:
+            return rows, paging["items"], bool(done)
+        progress(f"  {len(rows)} of {paging['items']}")
+        page += 1
+
+
+def cmd_discography(args, db):
+    """List what an artist or label released, one row per album."""
+    kind = args.command
+    client = Client(load_token())
+    source = client.get(f"/{kind}s/{resolve(client, args.name, kind)}")
+    path, everything = f"/{kind}s/{source['id']}/releases", kind == "label" or args.all_roles
+    # An artist's own records come first, then the ones they appear on or worked on.
+    rows, total, complete = read_entries(
+        client, path, args.read, sort="year", sort_order="asc",
+        stop=None if everything else lambda page: any(r.get("role") != "Main" for r in page))
+    low, high = number_range(args.year, "year") if args.year else (0, 9999)
+    owned, albums = Owned(db), {}
+    rank = ("own", "own same title", "want", "")
+    for hit in rows:
+        if not everything and hit.get("role") != "Main":
+            continue
+        is_master = hit.get("type") == "master"
+        row = {
+            "id": hit["id"], "type": hit.get("type") or "release", "artist": hit.get("artist"),
+            "title": hit["title"], "year": hit.get("year") or None, "format": hit.get("format"),
+            "catno": hit.get("catno"), "role": hit.get("role"), "entries": 1,
+            "status": owned.status(hit, "master" if is_master else "release"),
+        }
+        known = albums.setdefault((*album_key(hit.get("artist"), hit["title"]), row["role"]), row)
+        if known is row:
+            continue
+        known["entries"] += 1
+        known["status"] = min(known["status"], row["status"], key=rank.index)
+        if row["year"] and row["year"] < (known["year"] or 9999):
+            known["year"] = row["year"]
+        if is_master and known["type"] != "master":
+            known.update(id=row["id"], type="master", format=None)
+    found = [r for r in albums.values() if not args.year or low <= (r["year"] or -1) <= high]
+    owning = sum(r["status"].startswith("own") for r in found)
+    if args.missing:
+        found = [r for r in found if not r["status"].startswith("own")]
+    found.sort(key=lambda r: (r["year"] or 9999, fold(r["title"])))
+    shown = found[: args.limit] if args.limit else found
+    if args.json:
+        print(json.dumps({"id": source["id"], "name": source["name"], "read": len(rows),
+                          "listed_on_discogs": total, "complete": complete, "own": owning,
+                          "albums": shown}, ensure_ascii=False, indent=1))
+        return
+    print(f"{source['name']}, https://www.discogs.com/{kind}/{source['id']}\n")
+    columns = ["type", "id", "year", "artist", "title", "format", "entries", "status"]
+    if kind == "label":
+        columns.insert(6, "catno")
+    if not everything:
+        columns.remove("artist")
+    emit(args, shown, columns, f"{len(found)} titles, showing {len(shown)}. You own {owning} of "
+                               f"{len(found) + (owning if args.missing else 0)}.")
+    if not complete:
+        print(f"Only the first {len(rows)} of {total} entries were read, so more may be missing. "
+              f"Read more with --read, or narrow it down with 'find --{kind} NAME --type master'.")
+
+
+def cmd_versions(args, db):
+    client, master_id = Client(load_token()), args.id
+    if args.release:
+        row = db.execute("SELECT master_id FROM releases WHERE release_id = ?",
+                         (args.id,)).fetchone()
+        master_id = (row and row["master_id"]) or client.get(
+            f"/releases/{args.id}").get("master_id")
+        if not master_id:
+            raise Failure(f"Release {args.id} is the only version of this album on Discogs")
+    master = client.get(f"/masters/{master_id}")
+    data, _ = client.pages(f"/masters/{master_id}/versions", "versions", sort="released",
+                           sort_order="asc", format=args.format, country=args.country,
+                           label=args.label, released=args.year)
+    owned = Owned(db)
+    rows = [{
+        "id": v["id"], "released": v.get("released"), "country": v.get("country"),
+        "label": v.get("label"), "catno": v.get("catno"),
+        "format": ", ".join(unique([*(v.get("major_formats") or []), v.get("format")])),
+        "status": owned.status({**v, "title": None}),
+    } for v in data]
+    if args.owned:
+        rows = [r for r in rows if r["status"] == "own"]
+    shown = rows[: args.limit] if args.limit else rows
+    if not args.json:
+        print(f"{artist_credit(master.get('artists'))} - {master['title']} "
+              f"({master.get('year') or '?'}), https://www.discogs.com/master/{master_id}\n")
+    emit(args, shown, ["id", "released", "country", "label", "catno", "format", "status"],
+         f"{len(rows)} versions, showing {len(shown)}")
 
 
 # ------------------------------------------------------------------- analysis
@@ -1801,7 +1959,27 @@ def build_parser():
     sub.add_argument("text", nargs="*")
     for name in ("artist", "title", "label", "catno", "barcode", "year", "format", "country"):
         sub.add_argument(f"--{name}")
-    sub.add_argument("--type", choices=["release", "master"], default="release")
+    sub.add_argument("--type", choices=["release", "master", "artist", "label"],
+                     default="release")
+
+    for name, text in (("artist", "List an artist's records and mark what you own"),
+                       ("label", "List a label's records and mark what you own")):
+        sub = command(name, cmd_discography, text, 50, True)
+        sub.add_argument("name", help=f"name or id of the {name}")
+        sub.add_argument("--missing", action="store_true", help="leave out what you own")
+        sub.add_argument("--year", help="1977, 1970-1979, 1990- or -1965")
+        sub.add_argument("--read", type=int, default=2000,
+                         help="most entries to read from Discogs, 100 per request (2000)")
+        if name == "artist":
+            sub.add_argument("--all-roles", action="store_true",
+                             help="include records they only appear on or worked on")
+
+    sub = command("versions", cmd_versions, "List every pressing of an album", 50, True)
+    sub.add_argument("id", type=int, help="master id, or a release id with --release")
+    sub.add_argument("--release", action="store_true", help="the id is of any one pressing")
+    sub.add_argument("--owned", action="store_true", help="only the ones you own")
+    for name in ("format", "country", "label", "year"):
+        sub.add_argument(f"--{name}", help="exactly as Discogs writes it")
 
     sub = command("stats", cmd_stats, "Count items by decade, genre, label and more", 10, True)
     add_filters(sub)

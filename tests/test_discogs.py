@@ -321,6 +321,45 @@ class DiscogsTest(SimulatorTest):
         self.assertIn("waiting 6s", self.run_cli("sync"))
         self.assertGreater(time.time() - started, 6)
 
+    def test_discography(self):
+        def entry(number, title, kind="master", role="Main", year=1959):
+            return {"id": number, "title": title, "type": kind, "role": role, "year": year,
+                    "artist": "Miles Davis"}
+        self.api.entries = [
+            entry(100, "Kind Of Blue"), entry(1, "Kind of  Blue", "release"),
+            entry(900, "Sketches Of Spain", year=1960), entry(901, "No Year", year=0),
+            entry(902, "Guest Spot", role="Appearance")]
+        self.run_cli("sync")
+        found = self.run_json("artist", "55")
+        self.assertEqual([(x["title"], x["status"], x["entries"]) for x in found["albums"]], [
+            ("Kind Of Blue", "own", 2), ("Sketches Of Spain", "", 1), ("No Year", "", 1)])
+        self.assertEqual((found["own"], found["complete"]), (1, True))
+        missing = self.run_json("artist", "55", "--missing", "--year", "1950-1969")
+        self.assertEqual([x["id"] for x in missing["albums"]], [900])
+        self.assertEqual(len(self.run_json("artist", "55", "--all-roles")["albums"]), 4)
+        self.assertIn("Only the first 2 of 5", self.run_cli("label", "55", "--read", "2"))
+
+    def test_versions(self):
+        self.run_cli("sync")
+        self.run_cli("remove", "13", "--yes")
+        rows = self.run_json("versions", "3", "--release")
+        self.assertEqual([(x["id"], x["status"]) for x in rows], [(1, "own"), (3, "")])
+        self.assertIn("only version", self.run_cli("versions", "5", "--release", ok=False))
+
+    def test_names_shared_by_several_artists(self):
+        hits = [{"id": i, "type": "artist", "title": t} for i, t in (
+            (8, "Can 7"), (55, "Can"), (56, "Can (2)"))]
+        original = self.api.handle
+        self.api.handle = lambda method, path, query, body: (
+            (200, {"results": hits}) if path == "/database/search"
+            else original(method, path, query, body))
+        self.run_cli("sync")
+        self.assertIn("1 more on Discogs share", self.run_cli("artist", "can"))
+        self.assertIn("/artists/55", [x[1] for x in self.api.log])
+        self.run_cli("artist", "Can (2)")
+        self.assertIn("/artists/56", [x[1] for x in self.api.log])
+        self.assertIn("8  Can 7", self.run_cli("artist", "Ca", ok=False))
+
     def test_blocked_by_a_sandbox(self):
         blocked = Path(self.home.name) / "file"
         blocked.write_text("")
