@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -42,6 +43,8 @@ class Discogs:
         self.items[11]["notes"] = [{"field_id": 1, "value": NM}]
         self.wants = {4: {"id": 4, "rating": 0, "notes": ""}}
         self.fail_next = []
+        self.times = []
+        self.retry_after = None
         self.log = []
         self.has_seller_settings = True
         self.extra_count = 0
@@ -201,6 +204,7 @@ class SimulatorTest(unittest.TestCase):
                 body = json.loads(self.rfile.read(length)) if length else None
                 url = urlparse(self.path)
                 api.log.append((self.command, url.path, body))
+                api.times.append(time.time())
                 if self.headers.get("Authorization") != "Discogs token=secret":
                     status, data = 401, {"message": "You must authenticate"}
                 elif api.fail_next:
@@ -213,6 +217,8 @@ class SimulatorTest(unittest.TestCase):
                 raw = json.dumps(copy.deepcopy(data)).encode() if data is not None else b""
                 self.send_header("Content-Length", str(len(raw)))
                 self.send_header("X-Discogs-Ratelimit-Remaining", "50")
+                if status == 429 and api.retry_after:
+                    self.send_header("Retry-After", str(api.retry_after))
                 self.end_headers()
                 self.wfile.write(raw)
 
@@ -224,17 +230,20 @@ class SimulatorTest(unittest.TestCase):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.home = tempfile.TemporaryDirectory()
+        self.caches = tempfile.TemporaryDirectory()  # one per command, so tests never wait
 
     def tearDown(self):
         self.server.shutdown()
         self.server.server_close()
         self.home.cleanup()
+        self.caches.cleanup()
 
     extra_env = {}
 
     def run_cli(self, *args, ok=True, token="secret", stdin="", script=None):
         env = {**os.environ, "DISCOGS_API": f"http://127.0.0.1:{self.server.server_port}",
                "DISCOGS_HOME": self.home.name, "XDG_CONFIG_HOME": self.home.name,
+               "XDG_CACHE_HOME": tempfile.mkdtemp(dir=self.caches.name),
                "DISCOGS_TOKEN": token, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1",
                "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1", **self.extra_env}
         result = subprocess.run([sys.executable, str(SCRIPTS / (script or self.script)), *args], env=env, input=stdin,

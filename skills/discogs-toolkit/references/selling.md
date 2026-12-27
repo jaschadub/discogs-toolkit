@@ -8,7 +8,7 @@ New listings are always private drafts. Only `publish` puts something on sale.
 
 1. Identify each record as described in [photos.md](photos.md). A listing must be for the exact pressing, so don't draft one from an album-only match. Ask for the photo that would settle it.
 2. Get the grade of the record and the sleeve from the seller. They have to look at it, and usually play it. Point out damage you can see in a photo, such as ring wear, a split seam or writing, but never grade from photos alone.
-3. Get the sale prices: run `seller quote 617727:VG+ 1150768:VG`. If you have a web fetch tool, also read each release's `page` link for "Last Sold, Low, Median and High sale price", save them with `seller sold 617727:21.51:40.51:70.21`, and run `quote` again.
+3. Get the sale prices: run `seller quote 617727:VG+ 1150768:VG`. If you have a web fetch tool, also read each release's `page` link, one at a time and never in parallel, for "Last Sold, Low, Median and High sale price", save them with `seller sold 617727:21.51:40.51:70.21`, and run `quote` again.
 4. Suggest a price and say what it rests on:
    - Discogs' suggested price for that grade is the best start when there is one.
    - The median covers all conditions. VG+ sits near it, near mint above it, and VG or lower below it.
@@ -33,7 +33,7 @@ For many records, write a CSV file and use `seller draft --file FILE.csv`. The c
    - **check: far above cheapest**: only the lowest listing is known, so this is a hint and not a verdict.
    - **not moving**: priced reasonably, but unsold for 180 days since it was listed or last repriced. Change that with `--slow-days`.
    - **no price data**: nothing to compare with.
-3. For the listings that matter most, read the sale prices from the `page` links, save them with `seller sold`, and run `seller check --fetch 0` to judge again. Do this for the flagged ones, not the whole inventory.
+3. For the listings that matter most, read the sale prices from the `page` links, save them with `seller sold`, and run `seller check --fetch 0` to judge again. Do this for the flagged ones, at most about 20 at a time and never in parallel, not for the whole inventory. If Discogs refuses a page, stop there and use what you have.
 4. Recommend, with reasons. A high price can be right for a rare pressing or an exceptional copy, and a low one can be a deliberate quick sale, so ask before assuming a mistake.
 5. Preview all changes at once with `seller price LISTING_ID:PRICE LISTING_ID:PRICE`, and apply them with `--yes` after approval. Discogs treats a repriced listing as newly posted, so don't make tiny changes across the whole inventory without saying so.
 

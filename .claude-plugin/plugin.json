@@ -1,7 +1,7 @@
 {
   "name": "discogs-toolkit",
   "displayName": "Discogs Toolkit",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Track, search, edit and analyze your Discogs record collection and wantlist, and price and list records for sale.",
   "author": { "name": "Jascha", "url": "https://github.com/jaschadub" },
   "repository": "https://github.com/jaschadub/discogs-toolkit",

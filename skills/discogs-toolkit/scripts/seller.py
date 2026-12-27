@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from discogs import (
-    GRADES, ApiError, Failure, artist_credit, backup_dir, confirm, connect, emit,
+    GRADES, PER_MINUTE, ApiError, Failure, artist_credit, backup_dir, confirm, connect, emit,
     fetch_price, fold, format_text, get_meta, like, load_backup, log_change, main, now,
     progress, read_all, read_ids, set_meta, user_path, write_backup,
 )
@@ -306,7 +306,7 @@ def cmd_check(args, db):
     batch = pending[: args.fetch] if args.fetch >= 0 else pending
     if batch:
         progress(f"{len(pending)} releases need current prices. Fetching {len(batch)}, about "
-                 f"{max(1, math.ceil(len(batch) * 2 / 60))} min.")
+                 f"{max(1, math.ceil(len(batch) * 2 / PER_MINUTE))} min.")
         client, _ = connect(db)
         for index, (release_id, currency) in enumerate(batch, 1):
             fetch_price(client, db, release_id, currency)

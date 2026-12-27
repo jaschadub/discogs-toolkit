@@ -13,7 +13,7 @@ python3 scripts/discogs.py COMMAND
 
 The path is relative to the folder that holds this file. Use the full path when you run it from anywhere else. Below, `discogs` stands for the full command. Run `discogs COMMAND --help` for every option.
 
-The script keeps a copy of the collection in a local SQLite database. Searching and analysis read that copy and cost no API requests. Discogs allows 60 requests a minute, and the script paces itself.
+The script keeps a copy of the collection in a local SQLite database. Searching and analysis read that copy and cost no API requests. Discogs allows 60 requests a minute. The scripts stay under that together, even when two commands run at once, so a long run may pause for up to a minute: let it finish. Never call the API by another route, and don't loop over `show`, `find` or release pages for a whole collection.
 
 ## Start
 

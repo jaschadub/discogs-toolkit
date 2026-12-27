@@ -8,7 +8,9 @@ The skill is a set of instructions that tell your assistant when and how to act,
 
 The first sync is the baseline. Each later sync compares Discogs with the local copy and logs what was added, removed or edited. The log starts with your first sync and can't show earlier changes.
 
-Discogs allows 60 requests a minute. The script slows down as it nears the limit, and waits if Discogs asks it to.
+Discogs allows 60 requests a minute. The scripts send at most 55 in any minute, counted across every command that uses the same token on your computer, retries included. When that's used up, they say so and wait. They also slow down when Discogs reports that the token is nearly out of requests, for example because another computer is using it, and wait and try again if Discogs says there were too many.
+
+Past sale prices come from public release pages, not the API. Your assistant is told to open those one at a time, only for the records in question, and to stop if Discogs refuses.
 
 ## Edits
 
@@ -43,6 +45,7 @@ Changes to listings back up your listings instead of the collection. Those backu
 | :- | :- |
 | Token | `~/.config/discogs-toolkit/token`, or the `DISCOGS_TOKEN` variable |
 | Database | `~/.local/share/discogs-toolkit/collection.db` |
+| Request times | `~/.cache/discogs-toolkit/`, used to stay within the limit |
 | Backups | `~/.local/share/discogs-toolkit/backups/`, or the folder you chose |
 
 If you used this before version 1.5, when it was called Discogs Collection, your existing `discogs-collection` folders stay in use.

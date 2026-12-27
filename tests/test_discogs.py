@@ -1,5 +1,8 @@
 """End-to-end tests of discogs.py against a simulated Discogs API."""
 import json
+import sqlite3
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -283,6 +286,40 @@ class DiscogsTest(SimulatorTest):
         self.assertEqual(len(self.writes()), 1)
         self.api.fail_next = [302]
         self.assertIn("302", self.run_cli("sync", ok=False))
+
+    def test_commands_share_one_request_limit(self):
+        self.extra_env = {"XDG_CACHE_HOME": self.home.name}
+        self.run_cli("sync")
+        path, = (Path(self.home.name) / "discogs-toolkit").glob("requests-*.db")
+        self.assertNotIn("secret", path.name)
+        used = len(self.api.log)
+        db = sqlite3.connect(path)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM sent").fetchone()[0], used)
+        # 53 requests that leave the moving minute 6 seconds from now, so 2 are still free.
+        free_at = time.time() + 6
+        with db:
+            db.execute("DELETE FROM sent")
+            db.executemany("INSERT INTO sent VALUES (?)", [(free_at - 61,)] * 53)
+        db.close()
+        self.api.times.clear()
+        output = []
+        commands = [threading.Thread(target=lambda: output.append(
+            self.run_cli("show", "1", "--refresh"))) for _ in range(4)]
+        for command in commands:
+            command.start()
+        for command in commands:
+            command.join()
+        self.assertEqual(len(output), 4)
+        self.assertEqual([at >= free_at for at in sorted(self.api.times)],
+                         [False, False, True, True])
+        self.assertEqual(sum("Waiting" in x for x in output), 2)
+
+    def test_waits_as_long_as_discogs_asks(self):
+        self.api.fail_next = [429]
+        self.api.retry_after = 6
+        started = time.time()
+        self.assertIn("waiting 6s", self.run_cli("sync"))
+        self.assertGreater(time.time() - started, 6)
 
     def test_data_from_before_the_rename_stays_in_use(self):
         base = Path(self.home.name)

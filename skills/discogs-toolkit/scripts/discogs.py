@@ -10,6 +10,7 @@ import argparse
 import csv
 import getpass
 import gzip
+import hashlib
 import json
 import os
 import re
@@ -25,10 +26,11 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 API = os.environ.get("DISCOGS_API", "https://api.discogs.com").rstrip("/")
 USER_AGENT = f"DiscogsToolkit/{VERSION}"
 PER_PAGE = 100
+PER_MINUTE = 55  # Discogs allows 60. The rest is a margin.
 UNCATEGORIZED = 1
 FACETS = ("artist", "label", "genre", "style", "format", "description")
 GRADES = {
@@ -102,10 +104,65 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class Pace:
+    """Keeps every command that uses the same token under one shared limit, by noting the
+    time of each request in a small file. Discogs counts requests in a moving minute."""
+
+    def __init__(self, token):
+        self.db = None
+        name = hashlib.sha256(f"{API} {token}".encode()).hexdigest()[:16]
+        base = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
+        folder = Path(base) / "discogs-toolkit"
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            self.db = sqlite3.connect(folder / f"requests-{name}.db", timeout=30,
+                                      isolation_level=None)
+            self.db.execute("CREATE TABLE IF NOT EXISTS sent (at REAL)")
+        except (OSError, sqlite3.Error):
+            self._use_memory()
+
+    def _use_memory(self):
+        """Without the file, at least this command keeps to the limit."""
+        self.db = sqlite3.connect(":memory:", isolation_level=None)
+        self.db.execute("CREATE TABLE sent (at REAL)")
+
+    def wait(self):
+        """Return when one more request is allowed, and count it."""
+        told = False
+        while True:
+            try:
+                delay = self._reserve()
+            except sqlite3.Error:
+                self._use_memory()
+                continue
+            if not delay:
+                return
+            if delay > 3 and not told:
+                progress(f"Waiting {delay:.0f}s to stay within Discogs' limit of 60 requests "
+                         "a minute")
+                told = True
+            time.sleep(delay)
+
+    def _reserve(self):
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            moment = time.time()
+            self.db.execute("DELETE FROM sent WHERE at < ? OR at > ?", (moment - 61, moment + 1))
+            sent = [r[0] for r in self.db.execute("SELECT at FROM sent ORDER BY at DESC LIMIT ?",
+                                                  (PER_MINUTE,))]
+            if len(sent) < PER_MINUTE:
+                self.db.execute("INSERT INTO sent VALUES (?)", (moment,))
+                return 0
+            return max(0.05, sent[-1] + 61 - moment)
+        finally:
+            self.db.execute("COMMIT")
+
+
 class Client:
     def __init__(self, token):
         self.token = token
         self.opener = urllib.request.build_opener(NoRedirect)
+        self.pace = Pace(token)
         self.pause = 0.0
         self.backup_made = False
         self.suggestions_work = True
@@ -131,6 +188,7 @@ class Client:
             if self.pause:
                 time.sleep(self.pause)
                 self.pause = 0.0
+            self.pace.wait()
             request = urllib.request.Request(url, data=data, headers=headers, method=method)
             try:
                 with self.opener.open(request, timeout=60) as response:
@@ -139,8 +197,12 @@ class Client:
                     return json.loads(raw) if raw.strip() else None
             except urllib.error.HTTPError as error:
                 message = self._message(error)
+                self._throttle(error.headers)
                 if error.code == 429 and attempt < 5:
                     wait = min(60, 5 * 2**attempt)
+                    asked = error.headers.get("Retry-After") or ""
+                    if asked.isdigit():
+                        wait = min(120, max(wait, int(asked)))
                     progress(f"Rate limited by Discogs, waiting {wait}s")
                     time.sleep(wait)
                     continue
@@ -166,7 +228,7 @@ class Client:
         raise Failure("Discogs kept rate limiting this client. Try again in a few minutes.")
 
     def _throttle(self, headers):
-        """Discogs allows 60 requests in a moving 60 second window."""
+        """Slow down when the token is also being used elsewhere, such as on another computer."""
         try:
             remaining = int(headers.get("X-Discogs-Ratelimit-Remaining", ""))
         except ValueError:
@@ -1179,7 +1241,7 @@ def cmd_prices(args, db):
         " ORDER BY c.release_id", [*values, cutoff])]
     batch = pending[: args.limit] if args.limit else pending
     progress(f"{len(pending)} releases need prices. Fetching {len(batch)}, "
-             f"about {max(1, round(len(batch) * 2 / 60))} min.")
+             f"about {max(1, round(len(batch) * 2 / PER_MINUTE))} min.")
     client = Client(load_token())
     for index, release_id in enumerate(batch, 1):
         fetch_price(client, db, release_id)
