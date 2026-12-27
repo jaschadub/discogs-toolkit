@@ -1,6 +1,17 @@
 # Selling
 
-Fill in the seller settings on your Discogs account first. Then ask your assistant, for example:
+First finish your [seller settings](https://www.discogs.com/settings/seller) on Discogs. It refuses even drafts until every required step is done. According to [its help pages](https://support.discogs.com/hc/en-us/articles/360007808613), in this order:
+
+1. Agree to the Seller Policy, at the top of the page.
+2. Enter your name, whether you sell as a hobby or a business, and the address you ship from.
+3. Connect a verified PayPal account.
+4. Choose your listing currency.
+5. Save your Seller Terms.
+6. Add at least one complete shipping policy. This is only possible after saving the terms.
+
+Discogs then checks the identity of new sellers, which it says usually takes about a week. Until that's approved, listings you publish stay Pending.
+
+Then ask your assistant, for example:
 
 > *(photos of a cover and label)* List this one, VG+ record, VG sleeve, light hairlines but plays fine.
 >

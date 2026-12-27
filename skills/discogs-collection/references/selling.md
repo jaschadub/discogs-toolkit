@@ -1,6 +1,6 @@
 # Selling on Discogs
 
-Commands here run as `python3 scripts/seller.py COMMAND`, shortened to `seller`. The login and database are shared with `discogs.py`. The seller settings on the user's Discogs account must be filled in before Discogs accepts listings.
+Commands here run as `python3 scripts/seller.py COMMAND`, shortened to `seller`. The login and database are shared with `discogs.py`. Discogs refuses listings, drafts included, until the user's seller settings are complete: "Please complete your Seller Settings before listing items for sale." If they think they are done, have them check the shipping policy, which can only be added after the Seller Terms are saved, the PayPal connection, and agreeing to the Seller Policy. The page is https://www.discogs.com/settings/seller. A new seller's published listings stay Pending until Discogs has checked their identity.
 
 New listings are always private drafts. Only `publish` puts something on sale.
 
