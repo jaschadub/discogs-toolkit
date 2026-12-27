@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-SCRIPTS = Path(__file__).parent.parent / "skills/discogs-collection/scripts"
+SCRIPTS = Path(__file__).parent.parent / "skills/discogs-toolkit/scripts"
 NM, VGP = "Near Mint (NM or M-)", "Very Good Plus (VG+)"
 
 

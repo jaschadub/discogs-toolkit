@@ -1,9 +1,9 @@
 ---
-name: discogs-collection
+name: discogs-toolkit
 description: Track, search, edit and analyze the user's Discogs record collection and wantlist. Use for questions about records, vinyl, CDs or tapes they own or want, such as "do I own this", "what should I play", "how many jazz LPs do I have", "what is my collection worth" or "what changed", for photos of record covers, labels, barcodes or price tags, for checking whether a price in a shop is good while digging, for listing records for sale, pricing them or checking the prices of a seller's inventory, and for adding, removing, moving, rating, grading or annotating records on Discogs.
 ---
 
-# Discogs collection
+# Discogs toolkit
 
 Everything runs through one script that needs only Python 3.9 or later:
 

@@ -51,7 +51,7 @@ Discogs treats a listing with a new price as newly posted.
 You can also run the script yourself:
 
 ```
-python3 skills/discogs-collection/scripts/seller.py COMMAND
+python3 skills/discogs-toolkit/scripts/seller.py COMMAND
 ```
 
 | Command | What it does |

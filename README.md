@@ -1,4 +1,4 @@
-# Discogs Collection
+# Discogs Toolkit
 
 An agent skill to track, search, edit and analyze your [Discogs](https://www.discogs.com) collection and wantlist. You ask in plain words, and your AI assistant does the lookup or prepares the edit.
 
@@ -36,13 +36,15 @@ You need Python 3.9 or later. There are no packages to install.
 In Claude Code:
 
 ```
-/plugin marketplace add jaschadub/discogs-collection-skill
-/plugin install discogs-collection@discogs-collection-skill
+/plugin marketplace add jaschadub/discogs-toolkit
+/plugin install discogs-toolkit@discogs-toolkit
 ```
 
-On claude.ai, go to Customize > Plugins > Add > Add marketplace and enter `https://github.com/jaschadub/discogs-collection-skill`.
+If you installed it under its old name, Discogs Collection, uninstall that first. Your token, database and backups are kept.
 
-For any other assistant that reads `SKILL.md` files and can run Python, copy the `skills/discogs-collection` folder into its skills folder.
+On claude.ai, go to Customize > Plugins > Add > Add marketplace and enter `https://github.com/jaschadub/discogs-toolkit`.
+
+For any other assistant that reads `SKILL.md` files and can run Python, copy the `skills/discogs-toolkit` folder into its skills folder.
 
 ## Connect your account
 
@@ -50,14 +52,14 @@ For any other assistant that reads `SKILL.md` files and can run Python, copy the
 2. Ask your assistant to set up Discogs. It gives you a login command to run in your own terminal, where you type the token into a hidden prompt. Don't paste the token into a chat.
 3. Ask it to sync your collection.
 
-For cloud sessions, see [setup](skills/discogs-collection/references/setup.md).
+For cloud sessions, see [setup](skills/discogs-toolkit/references/setup.md).
 
 ## Documentation
 
 - [Usage](docs/usage.md): what to ask, and every command
 - [Selling](docs/selling.md): drafting listings, pricing and repricing
 - [How it works](docs/how-it-works.md): sync, edits, prices, the database and its limits
-- [Setup](skills/discogs-collection/references/setup.md): tokens, cloud sessions and problems
+- [Setup](skills/discogs-toolkit/references/setup.md): tokens, cloud sessions and problems
 
 ## Privacy
 

@@ -5,7 +5,7 @@ This page covers your collection. For listings, see [Selling](selling.md).
 Ask your assistant for what you want, and it picks the command. You can also run the script yourself:
 
 ```
-python3 skills/discogs-collection/scripts/discogs.py COMMAND
+python3 skills/discogs-toolkit/scripts/discogs.py COMMAND
 ```
 
 Add `--help` after any command to see all of its options.
@@ -89,7 +89,7 @@ Send your assistant photos of records, several at once if you like.
 
 **To check a price while shopping:** get the price tag in the picture, or type the price. If you can judge the condition, say so, because it changes the answer. For example: "$25, looks VG+, good price?"
 
-To do this from your phone, use a cloud session or project that is [set up with your token](../skills/discogs-collection/references/setup.md). A token saved on your computer isn't available there.
+To do this from your phone, use a cloud session or project that is [set up with your token](../skills/discogs-toolkit/references/setup.md). A token saved on your computer isn't available there.
 
 The answer says which figure the verdict rests on. If your assistant can open web pages, it reads the public Discogs page of the release for what copies actually sold for, and compares the price with the median. Otherwise it uses one of these from the API:
 

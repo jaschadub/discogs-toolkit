@@ -7,10 +7,10 @@ The user creates a personal access token at https://www.discogs.com/settings/dev
 The user runs this in their own terminal and pastes the token at the hidden prompt:
 
 ```
-python3 /full/path/to/discogs-collection/scripts/discogs.py login
+python3 /full/path/to/discogs-toolkit/scripts/discogs.py login
 ```
 
-Give them the command with the real path to this skill's folder filled in. The token is saved to `~/.config/discogs-collection/token`, readable only by them. Setting the `DISCOGS_TOKEN` environment variable also works, and takes priority.
+Give them the command with the real path to this skill's folder filled in. The token is saved to `~/.config/discogs-toolkit/token`, readable only by them. Setting the `DISCOGS_TOKEN` environment variable also works, and takes priority.
 
 ## In a cloud session
 
@@ -23,7 +23,7 @@ The token is the one from "Generate new token". The Consumer Key and Consumer Se
 
 ## Where data is kept
 
-The database is `~/.local/share/discogs-collection/collection.db`. Set `DISCOGS_HOME` to keep it in another folder. In a cloud session, point it at storage that outlives the session, or change history and fetched prices are lost. The collection itself is always safe on Discogs.
+The database is `~/.local/share/discogs-toolkit/collection.db`. Set `DISCOGS_HOME` to keep it in another folder. In a cloud session, point it at storage that outlives the session, or change history and fetched prices are lost. The collection itself is always safe on Discogs.
 
 On a network drive, the script works on a temporary local copy of the database and saves it back at the end, so run one command at a time. If a drive isn't recognized as one and edits stop with a database error, set `DISCOGS_WORKING_COPY=1`.
 

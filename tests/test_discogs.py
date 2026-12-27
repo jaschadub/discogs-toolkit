@@ -284,6 +284,18 @@ class DiscogsTest(SimulatorTest):
         self.api.fail_next = [302]
         self.assertIn("302", self.run_cli("sync", ok=False))
 
+    def test_data_from_before_the_rename_stays_in_use(self):
+        base = Path(self.home.name)
+        self.extra_env = {"DISCOGS_HOME": "", "XDG_DATA_HOME": str(base / "data")}
+        self.run_cli("sync")
+        self.assertTrue((base / "data/discogs-toolkit/collection.db").exists())
+        (base / "data/discogs-toolkit").rename(base / "data/discogs-collection")
+        (base / "discogs-collection").mkdir()
+        (base / "discogs-collection/token").write_text("secret")
+        self.assertIn("tester", self.run_cli("status", token=""))
+        self.run_cli("sync", token="")
+        self.assertFalse((base / "data/discogs-toolkit").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

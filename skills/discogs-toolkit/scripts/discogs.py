@@ -25,9 +25,9 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "1.4.1"
+VERSION = "1.5.0"
 API = os.environ.get("DISCOGS_API", "https://api.discogs.com").rstrip("/")
-USER_AGENT = f"DiscogsCollectionSkill/{VERSION}"
+USER_AGENT = f"DiscogsToolkit/{VERSION}"
 PER_PAGE = 100
 UNCATEGORIZED = 1
 FACETS = ("artist", "label", "genre", "style", "format", "description")
@@ -71,9 +71,16 @@ def progress(message):
 # ---------------------------------------------------------------- API client
 
 
+def own_folder(base):
+    """This tool's folder in base. Versions before 1.5 called it discogs-collection, and that
+    folder stays in use where it exists."""
+    old = Path(base) / "discogs-collection"
+    return old if old.is_dir() else Path(base) / "discogs-toolkit"
+
+
 def token_file():
     base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
-    return Path(base) / "discogs-collection" / "token"
+    return own_folder(base) / "token"
 
 
 def load_token():
@@ -249,7 +256,7 @@ def db_path():
     home = os.environ.get("DISCOGS_HOME")
     if not home:
         base = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
-        home = Path(base) / "discogs-collection"
+        home = own_folder(base)
     return Path(home).expanduser() / "collection.db"
 
 

@@ -41,9 +41,11 @@ Changes to listings back up your listings instead of the collection. Those backu
 
 | What | Where |
 | :- | :- |
-| Token | `~/.config/discogs-collection/token`, or the `DISCOGS_TOKEN` variable |
-| Database | `~/.local/share/discogs-collection/collection.db` |
-| Backups | `~/.local/share/discogs-collection/backups/`, or the folder you chose |
+| Token | `~/.config/discogs-toolkit/token`, or the `DISCOGS_TOKEN` variable |
+| Database | `~/.local/share/discogs-toolkit/collection.db` |
+| Backups | `~/.local/share/discogs-toolkit/backups/`, or the folder you chose |
+
+If you used this before version 1.5, when it was called Discogs Collection, your existing `discogs-collection` folders stay in use.
 
 Set `DISCOGS_HOME` to keep the database in another folder. Use a different folder for each Discogs account. Deleting the database loses the change log, fetched prices and your choice of backup folder, but nothing on Discogs.
 

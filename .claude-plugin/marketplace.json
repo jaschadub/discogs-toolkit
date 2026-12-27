@@ -1,10 +1,10 @@
 {
-  "name": "discogs-collection-skill",
+  "name": "discogs-toolkit",
   "description": "Track, search, edit and analyze your Discogs record collection.",
   "owner": { "name": "Jascha", "url": "https://github.com/jaschadub" },
   "plugins": [
     {
-      "name": "discogs-collection",
+      "name": "discogs-toolkit",
       "source": "./",
       "description": "Track, search, edit and analyze your Discogs record collection and wantlist, and price and list records for sale."
     }
