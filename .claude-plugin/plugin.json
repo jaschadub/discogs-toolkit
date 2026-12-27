@@ -1,0 +1,10 @@
+{
+  "name": "discogs-collection",
+  "displayName": "Discogs Collection",
+  "version": "1.3.1",
+  "description": "Track, search, edit and analyze your Discogs record collection and wantlist.",
+  "author": { "name": "Jascha", "url": "https://github.com/jaschadub" },
+  "repository": "https://github.com/jaschadub/discogs-collection-skill",
+  "license": "MIT",
+  "keywords": ["discogs", "vinyl", "records", "music", "collection"]
+}
