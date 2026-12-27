@@ -6,7 +6,7 @@
     {
       "name": "discogs-collection",
       "source": "./",
-      "description": "Track, search, edit and analyze your Discogs record collection and wantlist."
+      "description": "Track, search, edit and analyze your Discogs record collection and wantlist, and price and list records for sale."
     }
   ]
 }

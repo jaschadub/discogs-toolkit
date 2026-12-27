@@ -1,0 +1,60 @@
+# Selling on Discogs
+
+Commands here run as `python3 scripts/seller.py COMMAND`, shortened to `seller`. The login and database are shared with `discogs.py`. The seller settings on the user's Discogs account must be filled in before Discogs accepts listings.
+
+New listings are always private drafts. Only `publish` puts something on sale.
+
+## List records from photos
+
+1. Identify each record as described in [photos.md](photos.md). A listing must be for the exact pressing, so don't draft one from an album-only match. Ask for the photo that would settle it.
+2. Get the grade of the record and the sleeve from the seller. They have to look at it, and usually play it. Point out damage you can see in a photo, such as ring wear, a split seam or writing, but never grade from photos alone.
+3. Get the sale prices: run `seller quote 617727:VG+ 1150768:VG`. If you have a web fetch tool, also read each release's `page` link for "Last Sold, Low, Median and High sale price", save them with `seller sold 617727:21.51:40.51:70.21`, and run `quote` again.
+4. Suggest a price and say what it rests on:
+   - Discogs' suggested price for that grade is the best start when there is one.
+   - The median covers all conditions. VG+ sits near it, near mint above it, and VG or lower below it.
+   - The lowest listing is the competition, often a worn copy. If it's as clean as the seller's copy, being far above it means a slow sale.
+   - Mention the payout after the fee. It leaves out the fee on shipping and what the payment provider charges.
+5. Write condition notes from what the seller told you and what the photos plainly show: marks, whether it was play-tested, sleeve wear, inserts, and hype sticker or promo stamp. Keep them short and factual. Don't claim it was play-tested, cleaned or complete unless the seller said so.
+6. Preview, then create the drafts after they approve:
+
+   ```
+   seller draft 617727 --price 38 --media VG+ --sleeve VG --comments "Light hairlines, plays clean. Small seam split at top." --location "Box 4"
+   ```
+
+7. Publish only when the seller says so, after they have had the chance to look at the drafts. Approving drafts is not approval to publish.
+
+For many records, write a CSV file and use `seller draft --file FILE.csv`. The columns are the ones Discogs uses for its own inventory files: `release_id`, `price` and `media_condition` are required, and `sleeve_condition`, `comments`, `accept_offer` (Y or N), `location`, `external_id` (private notes), `weight` (grams), `format_quantity` and `quantity` are optional. Every row is checked before the first draft is made. If it stops partway, it says which `--start` row to continue from, so nothing is listed twice.
+
+## Check existing prices
+
+1. `seller sync`, then `seller check`. It looks up 100 releases per run, the most expensive first, at up to two requests each. Tell the seller how long a large inventory takes. Run it again to continue.
+2. It lists what may need attention:
+   - **high** or **low**: far from the suggested price for that grade, or from the median sale if one is saved.
+   - **check: far above cheapest**: only the lowest listing is known, so this is a hint and not a verdict.
+   - **not moving**: priced reasonably, but unsold for 180 days since it was listed or last repriced. Change that with `--slow-days`.
+   - **no price data**: nothing to compare with.
+3. For the listings that matter most, read the sale prices from the `page` links, save them with `seller sold`, and run `seller check --fetch 0` to judge again. Do this for the flagged ones, not the whole inventory.
+4. Recommend, with reasons. A high price can be right for a rare pressing or an exceptional copy, and a low one can be a deliberate quick sale, so ask before assuming a mistake.
+5. Preview all changes at once with `seller price LISTING_ID:PRICE LISTING_ID:PRICE`, and apply them with `--yes` after approval. Discogs treats a repriced listing as newly posted, so don't make tiny changes across the whole inventory without saying so.
+
+## Other changes
+
+| Change | Command |
+| :- | :- |
+| Search listings | `listings coltrane --status Draft`, or `--sort oldest` |
+| Condition, notes, location, offers, quantity | `edit LISTING_ID --comments "..."` |
+| Put on sale, or take off sale | `publish LISTING_ID ...`, `unpublish LISTING_ID ...` |
+| Delete | `delete LISTING_ID ...` |
+| Undo | `restore FILE [LISTING_ID ...]` |
+
+All of them preview first, and back up every current listing before the first change. If a listing sold or changed since the last sync, nothing is changed: preview again. `discogs.py backup --list` shows collection and listing backups together.
+
+`restore` puts back prices and details, including whether a listing was on sale. A deleted listing comes back as a draft. Listings that sold are left alone.
+
+## Currency
+
+Prices are in the currency of the seller's Discogs settings, and are only ever compared with figures in that currency. The preview of a draft shows which one is assumed, so have the seller check it the first time. Release pages show US dollars unless they say otherwise. For another currency, convert at today's rate and save the result with `seller sold --currency EUR ...`.
+
+## Not covered
+
+Orders, shipping, buyer messages and tax. The seller handles those on Discogs.

@@ -25,7 +25,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 API = os.environ.get("DISCOGS_API", "https://api.discogs.com").rstrip("/")
 USER_AGENT = f"DiscogsCollectionSkill/{VERSION}"
 PER_PAGE = 100
@@ -101,6 +101,7 @@ class Client:
         self.opener = urllib.request.build_opener(NoRedirect)
         self.pause = 0.0
         self.backup_made = False
+        self.suggestions_work = True
 
     def request(self, method, path, params=None, body=None):
         if method != "GET" and not self.backup_made:
@@ -223,6 +224,14 @@ CREATE TABLE IF NOT EXISTS changes (
   id INTEGER PRIMARY KEY, at TEXT, source TEXT, kind TEXT, instance_id INTEGER,
   release_id INTEGER, title TEXT, before TEXT, after TEXT);
 CREATE TABLE IF NOT EXISTS restored (old_instance INTEGER PRIMARY KEY, new_instance INTEGER);
+CREATE TABLE IF NOT EXISTS listings (
+  listing_id INTEGER PRIMARY KEY, release_id INTEGER, title TEXT, status TEXT, price REAL,
+  currency TEXT, media TEXT, sleeve TEXT, comments TEXT, allow_offers INTEGER, quantity INTEGER,
+  location TEXT, private_notes TEXT, posted TEXT, raw TEXT);
+CREATE TABLE IF NOT EXISTS sales (
+  release_id INTEGER, recorded_at TEXT, currency TEXT, low REAL, median REAL, high REAL,
+  last_sold TEXT, PRIMARY KEY (release_id, currency));
+CREATE TABLE IF NOT EXISTS restored_listings (old_id INTEGER PRIMARY KEY, new_id INTEGER);
 CREATE VIEW IF NOT EXISTS collection AS
   SELECT i.instance_id, i.release_id, r.master_id, r.artist, r.title, r.year, r.label, r.catno,
     r.format, f.name AS folder, i.rating, i.date_added,
@@ -631,15 +640,21 @@ def backup_dir(db):
 
 
 def save_backup(client, username, db, reason, account=None):
-    """Write the whole account to a new file, check it, and only then allow changes."""
-    folder = backup_dir(db)
+    """Back up the collection and wantlist, reading them from Discogs unless given."""
+    backup_dir(db)
     if account is None:
         progress("Backing up the collection and wantlist first")
         account = read_account(client, username)
     items, wants = list(account["items"].values()), list(account["wants"].values())
-    data = {"version": 1, "username": username, "made_at": now(), "reason": reason,
-            "folders": account["folders"], "fields": account["fields"],
-            "items": items, "wants": wants}
+    return write_backup(client, username, db, reason, f"{len(items)} items and {len(wants)} wants", {
+        "folders": account["folders"], "fields": account["fields"],
+        "items": items, "wants": wants})
+
+
+def write_backup(client, username, db, reason, summary, content):
+    """Write a new file, check it, and only then allow changes."""
+    folder = backup_dir(db)
+    data = {"version": 1, "username": username, "made_at": now(), "reason": reason, **content}
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     path = folder / f"{stamp}.json.gz"
     partial = folder / f"{stamp}.partial"
@@ -653,7 +668,7 @@ def save_backup(client, username, db, reason, account=None):
     except OSError as error:
         raise Failure(f"Could not write a backup, so nothing was changed: {error}") from None
     client.backup_made = True
-    print(f"Backup of {len(items)} items and {len(wants)} wants: {path}")
+    print(f"Backup of {summary}: {path}")
     return path
 
 
@@ -686,9 +701,10 @@ def cmd_backup(args, db):
         for path in sorted(backup_dir(db).glob("*.json.gz"), reverse=True):
             data = load_backup(path, db)
             rows.append({"file": path.name, "made_at": data["made_at"],
-                         "items": len(data["items"]), "wants": len(data["wants"]),
-                         "before": data["reason"]})
-        emit(args, rows, ["file", "made_at", "items", "wants", "before"], str(backup_dir(db)))
+                         "items": len(data.get("items", [])), "wants": len(data.get("wants", [])),
+                         "listings": len(data.get("listings", [])), "before": data["reason"]})
+        emit(args, rows, ["file", "made_at", "items", "wants", "listings", "before"],
+             str(backup_dir(db)))
         return
     client, username = connect(db)
     save_backup(client, username, db, "requested")
@@ -764,6 +780,8 @@ def plan_restore(db, backup, account, only):
 
 def cmd_restore(args, db):
     backup = load_backup(args.file, db)
+    if "items" not in backup:
+        raise Failure("That backup holds listings for sale. Use 'seller.py restore' for it.")
     client, username = connect(db)
     if backup["username"] != username:
         raise Failure(f"That backup is of {backup['username']}, not {username}")
@@ -1116,6 +1134,34 @@ def cmd_check(args, db):
                       "media"], f"{len(rows)} items: {reports[args.report][0].lower()}")
 
 
+def fetch_price(client, db, release_id, currency=None):
+    """Read and save today's marketplace prices for one release."""
+    suggestions = {}
+    if client.suggestions_work:
+        try:
+            suggestions = client.get(f"/marketplace/price_suggestions/{release_id}") or {}
+        except ApiError as error:
+            if error.status == 401:
+                raise
+            if "seller settings" in str(error):
+                client.suggestions_work = False
+                progress(f"No price suggestions by condition ({error}). They need seller settings "
+                         "on Discogs. Using the lowest listed price only.")
+    try:
+        stats = client.get(f"/marketplace/stats/{release_id}", curr_abbr=currency) or {}
+    except ApiError as error:
+        if error.status != 404:
+            raise
+        stats = {}
+    lowest = stats.get("lowest_price") or {}
+    currency = lowest.get("currency") or currency or next(
+        (s.get("currency") for s in suggestions.values()), None)
+    with db:
+        db.execute("INSERT OR REPLACE INTO prices VALUES (?, ?, ?, ?, ?, ?)",
+                   (release_id, now()[:10], currency, lowest.get("value"),
+                    stats.get("num_for_sale"), json.dumps(suggestions)))
+
+
 def cmd_prices(args, db):
     require_sync(db)
     where, values = build_filter(args, db)
@@ -1128,31 +1174,8 @@ def cmd_prices(args, db):
     progress(f"{len(pending)} releases need prices. Fetching {len(batch)}, "
              f"about {max(1, round(len(batch) * 2 / 60))} min.")
     client = Client(load_token())
-    suggestions_work = True
     for index, release_id in enumerate(batch, 1):
-        suggestions = {}
-        if suggestions_work:
-            try:
-                suggestions = client.get(f"/marketplace/price_suggestions/{release_id}") or {}
-            except ApiError as error:
-                if error.status == 401:
-                    raise
-                suggestions_work = False
-                progress(f"No price suggestions by condition ({error}). They need seller settings "
-                         "on Discogs. Using the lowest listed price only.")
-        try:
-            stats = client.get(f"/marketplace/stats/{release_id}") or {}
-        except ApiError as error:
-            if error.status != 404:
-                raise
-            stats = {}
-        lowest = stats.get("lowest_price") or {}
-        currency = lowest.get("currency") or next(
-            (s.get("currency") for s in suggestions.values()), None)
-        with db:
-            db.execute("INSERT OR REPLACE INTO prices VALUES (?, ?, ?, ?, ?, ?)",
-                       (release_id, now()[:10], currency, lowest.get("value"),
-                        stats.get("num_for_sale"), json.dumps(suggestions)))
+        fetch_price(client, db, release_id)
         if index % 25 == 0:
             progress(f"  {index} of {len(batch)}")
     print(f"Saved prices for {len(batch)} releases. {len(pending) - len(batch)} still to fetch.")
@@ -1772,8 +1795,8 @@ def build_parser():
     return parser
 
 
-def main():
-    args = build_parser().parse_args()
+def main(parser):
+    args = parser.parse_args()
     try:
         run_command(args)
     except Failure as error:
@@ -1788,4 +1811,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main(build_parser())

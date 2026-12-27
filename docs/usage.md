@@ -1,5 +1,7 @@
 # Usage
 
+This page covers your collection. For listings, see [Selling](selling.md).
+
 Ask your assistant for what you want, and it picks the command. You can also run the script yourself:
 
 ```

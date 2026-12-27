@@ -1,0 +1,205 @@
+"""End-to-end tests of seller.py against a simulated Discogs API."""
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from simulator import NM, VGP, SimulatorTest
+
+
+def ago(days):
+    return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+
+
+class SellerTest(SimulatorTest):
+    script = "seller.py"
+
+    def sell(self, release_id, price, condition=VGP, status="For Sale", days=10, **extra):
+        _, made = self.api.listing("POST", [], {
+            "release_id": release_id, "price": price, "condition": condition, "status": status,
+            **extra})
+        self.api.listings[made["listing_id"]]["posted"] = ago(days)
+        return made["listing_id"]
+
+    def flags(self, *args):
+        data = self.run_json("check", "--all", *args)
+        return {x["listing_id"]: x["flag"] for x in data["listings"]}
+
+    def test_draft_is_previewed_and_never_goes_live(self):
+        command = ("draft", "1", "--price", "24.99", "--media", "vg+", "--sleeve", "generic",
+                   "--comments", "Light hairlines, plays clean", "--offers", "--quantity", "2")
+        preview = self.run_cli(*command)
+        self.assertIn("24.99 USD, media Very Good Plus (VG+), sleeve Generic, 2 copies", preview)
+        self.assertEqual(self.writes(), [])
+        self.run_cli(*command, "--yes")
+        listing = self.api.listings[501]
+        self.assertEqual(
+            (listing["status"], listing["condition"], listing["sleeve_condition"],
+             listing["allow_offers"], listing["quantity"]), ("Draft", VGP, "Generic", True, 2))
+        self.assertEqual(len(self.backups()), 1)
+        self.assertIn("already have 1 listing", self.run_cli(*command))
+        self.run_cli("publish", "501")
+        self.assertEqual(listing["status"], "Draft")
+        self.run_cli("publish", "501", "--yes")
+        self.assertEqual((listing["status"], listing["quantity"]), ("For Sale", 2))
+
+    def test_draft_rejects_bad_input(self):
+        for extra in (("--price", "0", "--media", "VG+"), ("--price", "nan", "--media", "VG+"),
+                      ("--price", "5"), ("--price", "5", "--media", "Generic"),
+                      ("--price", "5", "--media", "VG+", "--quantity", "1.5")):
+            self.run_cli("draft", "1", *extra, ok=False)
+        self.run_cli("draft", ok=False)
+
+    def test_drafts_from_file(self):
+        path = Path(self.home.name) / "crate.csv"
+        path.write_text("release_id,price,media_condition,sleeve_condition,comments,accept_offer\n"
+                        '1,20,VG+,VG,"Ring wear, plays well",Y\n2,8.5,NM,,,\n3,9,VG,,,N\n',
+                        encoding="utf-8")
+        self.assertIn("preview of 3", self.run_cli("draft", "--file", str(path)))
+        # The second listing fails: the first is kept, and the rest can be continued.
+        original, calls = self.api.listing, []
+
+        def listing(method, rest, body):
+            if not rest:
+                calls.append(body)
+                if len(calls) == 2:
+                    return 500, {"message": "oops"}
+            return original(method, rest, body)
+
+        self.api.listing = listing
+        output = self.run_cli("draft", "--file", str(path), "--yes", ok=False)
+        self.assertIn("Created 1 of 3", output)
+        self.assertIn("--start 2", output)
+        self.run_cli("draft", "--file", str(path), "--start", "2", "--yes")
+        self.assertEqual([x["release"]["id"] for x in self.api.listings.values()], [1, 2, 3])
+        self.assertEqual({x["status"] for x in self.api.listings.values()}, {"Draft"})
+        path.write_text("release_id,price,media_condition\n1,20,VG+\n2,cheap,NM\n")
+        self.assertIn("Row 2: price", self.run_cli("draft", "--file", str(path), ok=False))
+        path.write_text("release_id,cost\n1,20\n")
+        self.assertIn("Unknown column", self.run_cli("draft", "--file", str(path), ok=False))
+        self.run_cli("draft", "--file", str(path), "--start", "0", ok=False)
+
+    def test_price_change_keeps_quantity_and_posted_date(self):
+        listing_id = self.sell(1, 30, quantity=4)
+        self.run_cli("sync")
+        self.run_cli("edit", str(listing_id), "--comments", "New sleeve", "--yes")
+        listing = self.api.listings[listing_id]
+        self.assertEqual((listing["quantity"], listing["comments"]), (4, "New sleeve"))
+        self.assertNotEqual(listing["posted"], "reset")
+        self.assertIn("newly posted", self.run_cli("price", f"{listing_id}:22"))
+        self.run_cli("price", f"{listing_id}:22", "--yes")
+        self.assertEqual((listing["price"]["value"], listing["quantity"]), (22, 4))
+        self.assertIn("Nothing to change", self.run_cli("price", f"{listing_id}:22"))
+        self.run_cli("price", "-", "--yes", stdin=f"{listing_id}:19.5\n")
+        self.assertEqual(listing["price"]["value"], 19.5)
+
+    def test_edit_stops_when_a_listing_changed_or_sold(self):
+        first, second = self.sell(1, 30), self.sell(2, 10)
+        self.run_cli("sync")
+        self.api.listings[second]["status"] = "Sold"
+        output = self.run_cli("price", f"{first}:25", f"{second}:9", "--yes", ok=False)
+        self.assertIn("changed or sold", output)
+        self.assertEqual(self.writes(), [])
+
+    def test_check(self):
+        ids = {
+            "high": self.sell(1, 60), "low": self.sell(2, 10), "in line": self.sell(3, 22),
+            "not moving": self.sell(4, 21, days=400)}
+        self.run_cli("sync")
+        self.assertEqual(self.flags(), {v: k for k, v in ids.items()})
+        calls = len(self.api.log)
+        self.flags()  # prices are fresh, so this makes no requests
+        self.assertEqual(len(self.api.log), calls)
+        self.assertNotIn("in line  ", self.run_cli("check"))
+
+    def test_check_with_past_sales_only(self):
+        self.api.has_seller_settings = False
+        worn = self.sell(1, 12, "Good (G)")
+        clean = self.sell(1, 90, NM)
+        plain = self.sell(1, 90, VGP)
+        far = self.sell(2, 40)
+        self.run_cli("sync")
+        self.run_cli("sold", "1:10:40:100")
+        self.assertEqual(self.flags(), {
+            worn: "in line", clean: "in line", plain: "high", far: "check: far above cheapest"})
+        self.run_cli("sold", "1:50:40:100", ok=False)
+
+    def test_check_continues_where_it_stopped(self):
+        for release_id in (1, 2, 3, 4, 5):
+            self.sell(release_id, release_id * 10)
+        self.run_cli("sync")
+        self.assertIn("2 listings not checked yet", self.run_cli("check", "--fetch", "3"))
+        self.assertEqual(len(self.flags("--fetch", "3")), 5)
+
+    def test_other_currencies(self):
+        self.api.currency = "JPY"
+        self.api.has_seller_settings = True
+        listing_id = self.sell(1, 60)
+        self.run_cli("sync")
+        self.assertEqual(self.flags(), {listing_id: "high"})
+        # A median in dollars says nothing about a price in yen, so it is not used.
+        self.run_cli("sold", "1:10:40:100")
+        quote = self.run_json("quote", "1:NM")[0]
+        self.assertEqual((quote["currency"], quote["start_from"], quote["median"]),
+                         ("JPY", 50, None))
+        self.assertIn("Start from 50 JPY", self.run_cli("quote", "1:NM"))
+
+    def test_currency_comes_from_seller_settings_not_profile(self):
+        self.api.currency = "EUR"  # the simulated profile says USD
+        self.assertIn("5.00 EUR", self.run_cli("draft", "1", "--price", "5", "--media", "NM"))
+
+    def test_quote_shows_fee(self):
+        quote = self.run_json("quote", "1:VG+")[0]
+        self.assertEqual((quote["start_from"], quote["fee"], quote["after_fee"]),
+                         (20.0, 1.8, 18.2))
+        self.api.has_seller_settings = False
+        self.api.nothing_for_sale = True
+        self.assertIsNone(self.run_json("quote", "1")[0]["start_from"])
+        self.assertIn("nothing to go on", self.run_cli("quote", "1"))
+
+    def test_restore(self):
+        kept, removed, sold = self.sell(1, 30, quantity=3), self.sell(2, 10), self.sell(3, 15)
+        self.run_cli("sync")
+        self.run_cli("backup")
+        name = self.backups()[0].name
+        self.run_cli("price", f"{kept}:5", "--yes")
+        self.run_cli("delete", str(removed), "--yes")
+        self.api.listings[sold]["status"] = "Sold"
+        self.assertIn("Leaving out 1", self.run_cli("restore", name))
+        self.run_cli("restore", name, "--yes")
+        self.assertEqual(self.api.listings[kept]["price"]["value"], 30)
+        self.assertEqual(self.api.listings[kept]["quantity"], 3)
+        again = [x for x in self.api.listings.values() if x["release"]["id"] == 2]
+        self.assertEqual([(x["status"], x["price"]["value"]) for x in again], [("Draft", 10)])
+        self.assertIn("already match", self.run_cli("restore", name))
+        self.assertIn("seller.py restore", self.run_cli("restore", name, script="discogs.py",
+                                                        ok=False))
+        self.assertIn("seller backup", self.run_cli("backup", "--list", script="discogs.py"))
+
+    def test_collection_backup_is_not_a_listing_backup(self):
+        self.run_cli("backup", script="discogs.py")
+        self.assertIn("discogs.py restore",
+                      self.run_cli("restore", self.backups()[0].name, ok=False))
+
+    def test_no_backup_means_no_change(self):
+        listing_id = self.sell(1, 30)
+        self.run_cli("sync")
+        (Path(self.home.name) / "backups").write_text("in the way")
+        for command in (("price", f"{listing_id}:5"), ("delete", str(listing_id)),
+                        ("unpublish", str(listing_id)),
+                        ("draft", "1", "--price", "5", "--media", "NM")):
+            self.assertIn("nothing was changed", self.run_cli(*command, "--yes", ok=False))
+        self.assertEqual(self.writes(), [])
+
+    def test_listings_search_and_limits(self):
+        for number in range(12):
+            self.sell(1 + number % 5, 10 + number, location=f"Box {number}")
+        self.run_cli("sync")
+        self.assertEqual(len(self.run_cli("listings", "--ids").split()), 12)
+        self.assertEqual(self.run_cli("listings", "box", "11", "--ids").split(), ["512"])
+        ids = self.run_cli("listings", "--ids")
+        self.assertIn("over the limit", self.run_cli("delete", "-", stdin=ids, ok=False))
+        self.assertIn("may have sold", self.run_cli("price", "9:5", ok=False))
+
+
+if __name__ == "__main__":
+    unittest.main()

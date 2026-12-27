@@ -1,0 +1,254 @@
+"""A simulated Discogs API, and the base class for tests that run the command line against it."""
+import copy
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+SCRIPTS = Path(__file__).parent.parent / "skills/discogs-collection/scripts"
+NM, VGP = "Near Mint (NM or M-)", "Very Good Plus (VG+)"
+
+
+def info(release_id, artist, title, year, genre, master=0, fmt="Vinyl"):
+    return {
+        "id": release_id, "master_id": master, "title": title, "year": year, "thumb": "",
+        "artists": [{"name": artist, "anv": "", "join": ""}],
+        "labels": [{"name": "Label", "catno": f"CAT {release_id}"}],
+        "formats": [{"name": fmt, "qty": "1", "descriptions": ["LP", "Album"]}],
+        "genres": [genre], "styles": ["Modal"] if genre == "Jazz" else [],
+    }
+
+
+class Discogs:
+    def __init__(self):
+        self.releases = {r["id"]: r for r in (
+            info(1, "Miles Davis", "Kind Of Blue", 1959, "Jazz", 100),
+            info(2, "Björk", "Debut", 1993, "Electronic", 200, "CD"),
+            info(3, "Miles Davis", "Kind Of Blue", 1997, "Jazz", 100),
+            info(4, "Can (2)", "100% Tago_Mago", 1971, "Rock", 300),
+            info(5, "New Artist", "New Album", 2020, "Rock"))}
+        self.folders = {0: "All", 1: "Uncategorized", 7: "Jazz"}
+        self.items = {}
+        for instance, release in ((11, 1), (12, 2), (13, 3), (14, 4), (15, 4)):
+            self.items[instance] = {
+                "id": release, "instance_id": instance, "folder_id": 1, "rating": 0,
+                "date_added": f"2025-01-{instance}T00:00:00-08:00", "notes": []}
+        self.items[11]["notes"] = [{"field_id": 1, "value": NM}]
+        self.wants = {4: {"id": 4, "rating": 0, "notes": ""}}
+        self.fail_next = []
+        self.log = []
+        self.has_seller_settings = True
+        self.extra_count = 0
+        self.nothing_for_sale = False
+        self.currency = "USD"
+        self.listings = {}
+
+    def full(self, item):
+        return {**item, "basic_information": self.releases[item["id"]]}
+
+    def handle(self, method, path, query, body):
+        parts = path.strip("/").split("/")
+        if path == "/oauth/identity":
+            return 200, {"username": "tester"}
+        if path == "/database/search":
+            hits = [{"id": r["id"], "type": "release", "master_id": r["master_id"],
+                     "title": r["title"], "format": ["Vinyl"], "label": ["Label"]}
+                    for r in self.releases.values()]
+            return 200, {"results": hits, "pagination": {"items": len(hits), "pages": 1}}
+        if parts[0] == "releases" and len(parts) == 2:
+            release = self.releases.get(int(parts[1]))
+            return (200, release) if release else (404, {"message": "Release not found."})
+        if parts[0] == "releases" and method == "DELETE":
+            for item in self.items.values():
+                if item["id"] == int(parts[1]):
+                    item["rating"] = 0
+            return 204, None
+        if parts[:2] == ["marketplace", "price_suggestions"]:
+            if not self.has_seller_settings:
+                return 404, {"message": "You must fill out your seller settings first."}
+            return 200, {NM: {"currency": self.currency, "value": 50.0},
+                         VGP: {"currency": self.currency, "value": 20.0}}
+        if parts[:2] == ["marketplace", "stats"]:
+            if self.nothing_for_sale:
+                return 200, {"lowest_price": None, "num_for_sale": None}
+            return 200, {"lowest_price": {"currency": query.get("curr_abbr", ["USD"])[0],
+                                          "value": 5.0}, "num_for_sale": 3}
+        if parts[:2] == ["marketplace", "fee"]:
+            assert "." in parts[2], "Discogs answers 404 to a price without decimals"
+            return 200, {"value": round(float(parts[2]) * 0.09, 2), "currency": parts[3]}
+        if parts[:2] == ["marketplace", "listings"]:
+            return self.listing(method, parts[2:], body)
+        assert parts[:2] == ["users", "tester"], path
+        rest = parts[2:]
+        if not rest:
+            return 200, {"username": "tester", "curr_abbr": "USD"}
+        if rest[0] == "inventory":
+            rows = [x for x in self.listings.values() if x["status"] == query["status"][0]]
+            return 200, self.page(rows, "listings", query)
+        if rest[0] == "wants":
+            if len(rest) == 1:
+                rows = [self.full(w) for w in self.wants.values()]
+                return 200, self.page(rows, "wants", query)
+            if method == "DELETE":
+                del self.wants[int(rest[1])]
+                return 204, None
+            assert method == ("POST" if int(rest[1]) in self.wants else "PUT"), method
+            self.wants[int(rest[1])] = {"id": int(rest[1]), **(body or {})}
+            return 201, {}
+        assert rest[0] == "collection"
+        rest = rest[1:]
+        if rest == ["value"]:
+            return 200, {"minimum": "$10.00", "median": "$20.00", "maximum": "$1,030.00"}
+        if rest == ["fields"]:
+            return 200, {"fields": [
+                {"id": 1, "name": "Media Condition", "type": "dropdown", "options": [NM, VGP]},
+                {"id": 2, "name": "Sleeve Condition", "type": "dropdown", "options": [NM, VGP]},
+                {"id": 3, "name": "Notes", "type": "textarea", "lines": 3}]}
+        if rest[0] == "releases":
+            rows = [self.full(i) for i in self.items.values() if i["id"] == int(rest[1])]
+            return 200, self.page(rows, "releases", query)
+        assert rest[0] == "folders"
+        if len(rest) == 1:
+            if method == "POST":
+                new = max(self.folders) + 1
+                self.folders[new] = body["name"]
+                return 201, {"id": new, "name": body["name"], "count": 0}
+            return 200, {"folders": [{"id": k, "name": v} for k, v in self.folders.items()]}
+        folder = int(rest[1])
+        if len(rest) == 2:
+            if method == "DELETE":
+                del self.folders[folder]
+                return 204, None
+            self.folders[folder] = body["name"]
+            return 200, {}
+        if len(rest) == 3:
+            return 200, self.page([self.full(i) for i in self.items.values()], "releases", query)
+        if len(rest) == 4:
+            assert folder != 0
+            new = max(99, *(i + 1 for i in self.items))
+            self.items[new] = {"id": int(rest[3]), "instance_id": new, "folder_id": folder,
+                               "rating": 0, "date_added": "2026-01-01T00:00:00-08:00", "notes": []}
+            return 201, {"instance_id": new, "resource_url": ""}
+        item = self.items.get(int(rest[5]))
+        if not item or item["folder_id"] != folder or item["id"] != int(rest[3]):
+            return 404, {"message": "not found"}
+        if method == "DELETE":
+            del self.items[int(rest[5])]
+        elif len(rest) == 8:
+            item["notes"] = [n for n in item["notes"] if n["field_id"] != int(rest[7])]
+            if body["value"]:
+                item["notes"].append({"field_id": int(rest[7]), "value": body["value"]})
+        else:
+            item.update(body)
+        return 204, None
+
+    def listing(self, method, rest, body):
+        if not rest:
+            assert method == "POST" and {"release_id", "condition", "price", "status"} <= set(body)
+            new = max(self.listings, default=500) + 1
+            self.listings[new] = {
+                "quantity": 1, "allow_offers": False, "comments": "", "location": "",
+                "external_id": "", "sleeve_condition": None, "weight": 230, "format_quantity": 1,
+                **{k: v for k, v in body.items() if k != "release_id"}, "id": new,
+                "price": {"value": body["price"], "currency": self.currency},
+                "posted": "2026-12-01T00:00:00-08:00",
+                "release": {"id": body["release_id"],
+                            "description": self.releases[body["release_id"]]["title"]}}
+            return 201, {"listing_id": new, "resource_url": ""}
+        listing = self.listings.get(int(rest[0]))
+        if not listing:
+            return 404, {"message": "The requested resource was not found."}
+        if method == "GET":
+            return 200, listing
+        if method == "DELETE":
+            del self.listings[int(rest[0])]
+            return 204, None
+        if listing["status"] not in ("For Sale", "Draft", "Expired"):
+            return 403, {"message": "This listing cannot be modified"}
+        listing["quantity"] = 1  # what Discogs can do when an edit leaves it out
+        listing.update(body)
+        if "price" in body:
+            listing["price"] = {"value": body["price"], "currency": self.currency}
+            listing["posted"] = "reset"
+        return 204, None
+
+    def page(self, rows, key, query):
+        size, number = 2, int(query.get("page", ["1"])[0])
+        return {"pagination": {"items": len(rows) + (self.extra_count if key == "releases" else 0),
+                               "pages": max(1, -(-len(rows) // size)), "page": number},
+                key: rows[(number - 1) * size:number * size]}
+
+
+class SimulatorTest(unittest.TestCase):
+    script = "discogs.py"
+
+    def setUp(self):
+        self.api = Discogs()
+        api = self.api
+
+        class Handler(BaseHTTPRequestHandler):
+            def serve(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length)) if length else None
+                url = urlparse(self.path)
+                api.log.append((self.command, url.path, body))
+                if self.headers.get("Authorization") != "Discogs token=secret":
+                    status, data = 401, {"message": "You must authenticate"}
+                elif api.fail_next:
+                    status, data = api.fail_next.pop(0), {"message": "oops"}
+                else:
+                    status, data = api.handle(self.command, url.path, parse_qs(url.query), body)
+                self.send_response(status)
+                if status == 302:
+                    self.send_header("Location", "http://127.0.0.1:1/stolen")
+                raw = json.dumps(copy.deepcopy(data)).encode() if data is not None else b""
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("X-Discogs-Ratelimit-Remaining", "50")
+                self.end_headers()
+                self.wfile.write(raw)
+
+            do_GET = do_POST = do_PUT = do_DELETE = serve
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.home = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.home.cleanup()
+
+    extra_env = {}
+
+    def run_cli(self, *args, ok=True, token="secret", stdin="", script=None):
+        env = {**os.environ, "DISCOGS_API": f"http://127.0.0.1:{self.server.server_port}",
+               "DISCOGS_HOME": self.home.name, "XDG_CONFIG_HOME": self.home.name,
+               "DISCOGS_TOKEN": token, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1",
+               "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1", **self.extra_env}
+        result = subprocess.run([sys.executable, str(SCRIPTS / (script or self.script)), *args], env=env, input=stdin,
+                                capture_output=True, encoding="utf-8")
+        self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        return result.stdout + result.stderr
+
+    def ids(self, *args):
+        return self.run_cli("search", *args, "--ids").split()
+
+    def run_json(self, *args):
+        """Run with --json, ignoring the progress messages that follow it on stderr."""
+        return json.JSONDecoder().raw_decode(self.run_cli(*args, "--json"))[0]
+
+    def writes(self):
+        return [entry for entry in self.api.log if entry[0] != "GET"]
+
+    def backups(self):
+        return sorted((Path(self.home.name) / "backups").glob("*"))

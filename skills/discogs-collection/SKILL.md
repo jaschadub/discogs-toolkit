@@ -1,6 +1,6 @@
 ---
 name: discogs-collection
-description: Track, search, edit and analyze the user's Discogs record collection and wantlist. Use for questions about records, vinyl, CDs or tapes they own or want, such as "do I own this", "what should I play", "how many jazz LPs do I have", "what is my collection worth" or "what changed", for photos of record covers, labels, barcodes or price tags, for checking whether a price in a shop is good while digging, and for adding, removing, moving, rating, grading or annotating records on Discogs.
+description: Track, search, edit and analyze the user's Discogs record collection and wantlist. Use for questions about records, vinyl, CDs or tapes they own or want, such as "do I own this", "what should I play", "how many jazz LPs do I have", "what is my collection worth" or "what changed", for photos of record covers, labels, barcodes or price tags, for checking whether a price in a shop is good while digging, for listing records for sale, pricing them or checking the prices of a seller's inventory, and for adding, removing, moving, rating, grading or annotating records on Discogs.
 ---
 
 # Discogs collection
@@ -38,6 +38,10 @@ The script keeps a copy of the collection in a local SQLite database. Searching 
 ## Photos and shop prices
 
 When the user sends photos of records, or asks whether a price is good, read [references/photos.md](references/photos.md) first. In short: read the text in the photo, `find` the pressing by barcode or catalog number, then either preview an `add`, or compare the price with `deal RELEASE_ID:PRICE[:GRADE] ...`. In a shop, answer in two or three lines per record.
+
+## Selling
+
+When the user wants to sell records, price them for sale, or review their Discogs listings, read [references/selling.md](references/selling.md) first. It uses a second script, `scripts/seller.py`. New listings are always drafts, and putting them on sale needs its own approval.
 
 ## Analyze
 
