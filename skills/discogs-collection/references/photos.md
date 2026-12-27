@@ -30,7 +30,7 @@ The user is probably standing in a shop with a phone, so be quick and keep the a
 1. Identify each record and read its price tag. If a price or its currency is unclear, ask, or state the reading you used. The default currency is the one on the Discogs account.
 2. Run one command for all of them: `deal 617727:25 1150768:12:VG`. The grade is optional. Without one, VG+ is assumed.
 3. If the pressing is unknown, price the two or three likeliest pressings and give the range. Name the one thing that would settle it, such as the runout etching or the label design. Don't wait for a perfect match before answering.
-4. If you have a web fetch tool, open the `page` link of each release and ask for "Last Sold, Low, Median and High sale price". These are real sales, which the API doesn't offer, and they often change the verdict. Fetch several at once. If a page can't be read, carry on without it.
+4. If you have a web fetch tool, open the `page` link of each release and ask for "Last Sold, Low, Median and High sale price". These are real sales, which the API doesn't offer, and they often change the verdict. Open them one at a time, because Discogs limits quick requests. If a page can't be read, carry on without it.
 5. Answer in two or three lines per record, with the verdict first:
 
    > **Pretty Purdie, Soul Is...: $25, good price**
