@@ -175,6 +175,40 @@ class SellerTest(SimulatorTest):
                                                         ok=False))
         self.assertIn("seller backup", self.run_cli("backup", "--list", script="discogs.py"))
 
+    def test_pending_listings(self):
+        self.api.unverified = True
+        listing_id = self.sell(1, 30, status="Draft")
+        self.run_cli("sync")
+        self.assertIn("1 of them are Pending", self.run_cli("publish", str(listing_id), "--yes"))
+        self.assertEqual(self.run_cli("listings", "--status", "Pending", "--ids").split(),
+                         [str(listing_id)])
+        self.assertIn("1 Pending", self.run_cli("sync"))
+        before = self.writes()
+        for command in (("price", f"{listing_id}:5"), ("publish", str(listing_id)),
+                        ("unpublish", str(listing_id))):
+            self.assertIn("Pending", self.run_cli(*command, "--yes", ok=False))
+        self.assertEqual(self.writes(), before)
+
+    def test_restore_with_pending_listings(self):
+        listing_id = self.sell(1, 30, status="Pending")
+        self.run_cli("backup")
+        name = self.backups()[0].name
+        listing = self.api.listings[listing_id]
+        listing["comments"] = "Changed on the site"
+        output = self.run_cli("restore", name, "--yes")
+        self.assertIn("Leaving out 1 Pending", output)
+        self.assertNotIn("already match", output)
+        self.assertEqual(self.writes(), [])
+        # Approved since the backup: that must not be undone.
+        listing.update(status="For Sale", comments="")
+        self.assertIn("already match", self.run_cli("restore", name, "--yes"))
+        listing["comments"] = "Changed on the site"
+        self.run_cli("restore", name, "--yes")
+        self.assertEqual((listing["status"], listing["comments"]), ("For Sale", ""))
+        del self.api.listings[listing_id]
+        self.run_cli("restore", name, "--yes")
+        self.assertEqual([x["status"] for x in self.api.listings.values()], ["Draft"])
+
     def test_collection_backup_is_not_a_listing_backup(self):
         self.run_cli("backup", script="discogs.py")
         self.assertIn("discogs.py restore",

@@ -47,6 +47,7 @@ class Discogs:
         self.extra_count = 0
         self.nothing_for_sale = False
         self.currency = "USD"
+        self.unverified = False  # a new seller, whose published listings stay Pending
         self.listings = {}
 
     def full(self, item):
@@ -173,6 +174,8 @@ class Discogs:
             return 403, {"message": "This listing cannot be modified"}
         listing["quantity"] = 1  # what Discogs can do when an edit leaves it out
         listing.update(body)
+        if self.unverified and listing["status"] == "For Sale":
+            listing["status"] = "Pending"
         if "price" in body:
             listing["price"] = {"value": body["price"], "currency": self.currency}
             listing["posted"] = "reset"

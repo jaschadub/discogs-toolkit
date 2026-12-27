@@ -21,6 +21,8 @@ from discogs import (
 )
 
 EDITABLE = ("For Sale", "Draft", "Expired")
+# Published listings of a new seller are Pending until Discogs has checked their identity.
+STATUSES = (*EDITABLE, "Pending")
 SLEEVES = (*dict.fromkeys(GRADES.values()), "Generic", "Not Graded", "No Cover")
 CLEAN = (GRADES["M"], GRADES["NM"])
 WORN = (GRADES["VG"], GRADES["G+"], GRADES["G"], GRADES["F"], GRADES["P"])
@@ -62,9 +64,9 @@ def save_listing(db, raw):
 
 
 def read_inventory(client, username):
-    """Every listing that can still be edited. Sold ones are left out, as they can't be."""
+    """Every current listing. Sold and blocked ones are left out."""
     listings = {}
-    for status in EDITABLE:
+    for status in STATUSES:
         listings.update(read_all(client, f"{user_path(username)}/inventory", "listings", "id",
                                  status=status, sort="listed", sort_order="asc"))
     return listings
@@ -95,7 +97,7 @@ def cmd_sync(args, db):
     store_inventory(db, listings)
     with db:
         set_meta(db, "username", username)
-    counts = {status: sum(x["status"] == status for x in listings.values()) for status in EDITABLE}
+    counts = {status: sum(x["status"] == status for x in listings.values()) for status in STATUSES}
     print(f"Synced {len(listings)} listings for {username}: "
           + ", ".join(f"{n} {status}" for status, n in counts.items()))
 
@@ -502,7 +504,7 @@ def select_listings(db, ids):
     for listing_id in ids:
         row = db.execute("SELECT * FROM listings WHERE listing_id = ?", (listing_id,)).fetchone()
         if not row:
-            raise Failure(f"No editable listing {listing_id} in the local copy. It may have sold: "
+            raise Failure(f"No current listing {listing_id} in the local copy. It may have sold: "
                           "run 'seller.py sync'.")
         rows.append(row)
     return rows
@@ -515,6 +517,11 @@ def show(name, value, currency):
 def change_listings(args, db, changes, reason):
     """Preview and apply {listing_id: {field: new value}}."""
     rows, plan, wanted = select_listings(db, changes), [], {}
+    pending = [str(r["listing_id"]) for r in rows if r["status"] == "Pending"]
+    if pending:
+        raise Failure(f"Pending, so Discogs won't let them be changed yet: {', '.join(pending)}. "
+                      "They go on sale by themselves once Discogs approves the seller. If that "
+                      "has happened, run 'seller.py sync'.")
     for row in rows:
         old = listing_fields(json.loads(row["raw"]))
         new = {k: v for k, v in changes[row["listing_id"]].items() if v != old[k]}
@@ -546,6 +553,11 @@ def change_listings(args, db, changes, reason):
             done += 1
     finally:
         print(f"Changed {done} of {len(wanted)} listing(s) on Discogs.")
+        waiting = sum(r["status"] == "Pending" for r in db.execute("SELECT * FROM listings")
+                      if r["listing_id"] in wanted)
+        if waiting:
+            print(f"{waiting} of them are Pending: they go on sale once Discogs has approved "
+                  "the seller's identity.")
 
 
 def send_changes(client, db, raw, new):
@@ -558,6 +570,11 @@ def send_changes(client, db, raw, new):
     if "price" in new:
         updated["price"] = {**(raw.get("price") or {}), "value": new["price"]}
         updated["posted"] = now()
+    if new.get("status") == "For Sale":
+        try:
+            updated = client.get(f"/marketplace/listings/{raw['id']}")  # it may be Pending
+        except Failure:
+            pass  # the change was made either way, and the next sync corrects the local copy
     with db:
         save_listing(db, updated)
         title = db.execute("SELECT title FROM listings WHERE listing_id = ?",
@@ -649,7 +666,7 @@ def cmd_restore(args, db):
                       + ", ".join(map(str, sorted(only - old_listings.keys()))))
     live = read_inventory(client, username)
     replaced = {r["old_id"]: r["new_id"] for r in db.execute("SELECT * FROM restored_listings")}
-    edits, missing, plan, sold = [], [], [], 0
+    edits, missing, plan, sold, pending = [], [], [], 0, 0
     for listing_id, old in old_listings.items():
         if only and listing_id not in only:
             continue
@@ -663,8 +680,13 @@ def cmd_restore(args, db):
             is_now = listing_fields(live[current])
             if current != listing_id:
                 was["status"] = is_now["status"]  # it came back as a draft on purpose
+            for fields in (was, is_now):
+                if fields["status"] == "Pending":  # published, and only Discogs can set it
+                    fields["status"] = "For Sale"
             new = {k: was[k] for k in FIELDS if was[k] != is_now[k] and was[k] is not None}
-            if new:
+            if new and live[current]["status"] == "Pending":
+                pending += 1
+            elif new:
                 edits.append((live[current], new))
                 plan.append(f"[{current}] {title}: " + ", ".join(
                     f"{LABELS.get(k, k)} {show(k, is_now[k], currency)} -> {show(k, v, currency)}"
@@ -683,8 +705,10 @@ def cmd_restore(args, db):
         plan.append(f"LIST AGAIN AS A DRAFT: {title}, {money(was['price'], currency)}")
     if sold:
         print(f"Leaving out {sold} listing(s) that sold or that Discogs has blocked since then.")
+    if pending:
+        print(f"Leaving out {pending} Pending listing(s), which Discogs won't let be changed yet.")
     if not plan:
-        print("Your listings already match that backup.")
+        print("Nothing to restore." if pending else "Your listings already match that backup.")
         return
     if not confirm(args, plan):
         print("Listings made since the backup are left alone.")
@@ -727,7 +751,7 @@ def build_parser():
     command("sync", cmd_sync, "Copy your listings from Discogs")
     sub = command("listings", cmd_listings, "Search your listings", output=True)
     sub.add_argument("text", nargs="*", help="words in title, comments, location or private notes")
-    sub.add_argument("--status", choices=EDITABLE)
+    sub.add_argument("--status", choices=STATUSES)
     sub.add_argument("--sort", choices=["title", "price", "oldest"], default="title")
     sub.add_argument("--ids", action="store_true", help="print only listing ids")
     sub.add_argument("--limit", type=int, default=50, help="default 50, 0 for all")

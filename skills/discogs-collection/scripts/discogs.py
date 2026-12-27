@@ -25,7 +25,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 API = os.environ.get("DISCOGS_API", "https://api.discogs.com").rstrip("/")
 USER_AGENT = f"DiscogsCollectionSkill/{VERSION}"
 PER_PAGE = 100

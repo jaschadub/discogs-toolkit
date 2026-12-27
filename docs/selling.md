@@ -9,7 +9,7 @@ First finish your [seller settings](https://www.discogs.com/settings/seller) on 
 5. Save your Seller Terms.
 6. Add at least one complete shipping policy. This is only possible after saving the terms.
 
-Discogs then checks the identity of new sellers, which it says usually takes about a week. Until that's approved, listings you publish stay Pending.
+Discogs then checks the identity of new sellers, which it says usually takes about a week. Until that's approved, listings you publish stay Pending. You can see them with `listings --status Pending`, and they are included in backups, but they can't be changed until Discogs approves you.
 
 Then ask your assistant, for example:
 
