@@ -47,7 +47,7 @@ This uses the open source [skills](https://github.com/vercel-labs/skills) instal
 | :- | :- |
 | Codex | `codex plugin marketplace add jaschadub/discogs-toolkit`, then `codex plugin add discogs-toolkit@discogs-toolkit` |
 | Pi | `pi install git:github.com/jaschadub/discogs-toolkit` |
-| Google Antigravity | `npx skills add jaschadub/discogs-toolkit -g -a antigravity`, which uses the folder that the app, IDE and CLI share |
+| Google Antigravity | CLI: `agy plugin install https://github.com/jaschadub/discogs-toolkit`. App, IDE and CLI together: `npx skills add jaschadub/discogs-toolkit -g -a antigravity` |
 | GitHub Copilot CLI | `copilot plugin marketplace add jaschadub/discogs-toolkit`, then `copilot plugin install discogs-toolkit@discogs-toolkit` |
 | Claude Code | `/plugin marketplace add jaschadub/discogs-toolkit`, then `/plugin install discogs-toolkit@discogs-toolkit` |
 | claude.ai | Customize > Plugins > Add > Add marketplace, then enter `https://github.com/jaschadub/discogs-toolkit` |
