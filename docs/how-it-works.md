@@ -74,4 +74,4 @@ discogs.py sql "SELECT artist, COUNT(*) AS records FROM collection GROUP BY arti
 
 - `media`, `sleeve` and `notes` rely on the default Discogs field names. If you renamed those fields, search them with `--field`.
 - The collection list from Discogs doesn't include country or tracklists. `show` fetches them for one release at a time.
-- Orders and Discogs lists are not covered.
+- These parts of the Discogs API are not covered: user lists, profiles, submissions and contributions, other people's collections, wantlists and inventories, changing the notes or rating of a record already on your wantlist, and signing in with OAuth instead of a personal token.

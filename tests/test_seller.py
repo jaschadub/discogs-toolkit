@@ -210,6 +210,84 @@ class SellerTest(SimulatorTest):
         self.run_cli("restore", name, "--yes")
         self.assertEqual([x["status"] for x in self.api.listings.values()], ["Draft"])
 
+    def write_file(self, text):
+        path = Path(self.home.name) / "bulk.csv"
+        path.write_text(text, encoding="utf-8")
+        return str(path)
+
+    def test_bulk_export(self):
+        target = Path(self.home.name) / "out.csv"
+        self.assertIn("Wrote 1 listings", self.run_cli("bulk-export", str(target)))
+        self.assertIn(b"two", target.read_bytes())
+        self.assertIn("exists", self.run_cli("bulk-export", str(target), ok=False))
+        self.assertEqual(self.backups(), [])
+        self.assertEqual(self.run_json("bulk-status")[0]["status"], "success")
+
+    def test_bulk_add(self):
+        name = self.write_file('release_id,price,media_condition,comments\n'
+                               '1,20,VG+,"Hairlines, plays fine £"\n2,8.5,NM,\n')
+        output = self.run_cli("bulk-upload", "add", name)
+        self.assertIn("ON SALE AT ONCE", output)
+        self.assertIn("Miles Davis - Kind Of Blue", output)
+        self.assertEqual(self.writes(), [])
+        self.assertIn("2 of 2", self.run_cli("bulk-upload", "add", name, "--yes"))
+        action, rows = self.api.uploads[0]
+        self.assertEqual((action, rows[0]["media_condition"], rows[0]["comments"]),
+                         ("add", VGP, "Hairlines, plays fine £"))
+        self.assertEqual(len(self.backups()), 1)
+        self.assertEqual(len(self.run_json("listings")), 2)
+        name = self.write_file("release_id,price,media_condition,quantity\n1,20,VG+,3\n")
+        self.assertIn("draft --file", self.run_cli("bulk-upload", "add", name, "--yes", ok=False))
+
+    def test_bulk_change(self):
+        first = self.sell(1, 30, comments="Old", location="Box 1")
+        second = self.sell(2, 10)
+        self.run_cli("sync")
+        name = self.write_file(f"listing_id,artist,price,comments\n{first},x,25,\n{second},x,10,\n")
+        output = self.run_cli("bulk-upload", "change", name)
+        self.assertIn("30.00 USD -> 25.00 USD", output)
+        self.assertIn("preview of 1 listing", output)
+        output = self.run_cli("bulk-upload", "change", name, "--yes")
+        self.assertIn("1 of 1", output)
+        self.assertNotIn("OTHER", output)
+        listing = self.api.listings[first]
+        self.assertEqual((listing["price"]["value"], listing["comments"], listing["location"]),
+                         (25, "Old", "Box 1"))
+        self.run_cli("restore", self.backups()[0].name, "--yes")
+        self.assertEqual(listing["price"]["value"], 30)
+
+    def test_bulk_change_reports_other_changes(self):
+        first, second = self.sell(1, 30), self.sell(2, 10)
+        self.run_cli("sync")
+        self.api.upload_side_effect = lambda: self.api.listings[second].update(comments="gone")
+        name = self.write_file(f"listing_id,price\n{first},25\n")
+        output = self.run_cli("bulk-upload", "change", name, "--yes")
+        self.assertIn(f"OTHER LISTINGS ALSO CHANGED, SOLD OR APPEARED: {second}", output)
+
+    def test_bulk_change_refuses_what_is_unsafe(self):
+        draft, many = self.sell(1, 30, status="Draft"), self.sell(2, 10, quantity=2)
+        twin = self.sell(4, 10)
+        self.sell(4, 12)
+        self.run_cli("sync")
+        for listing_id, reason in ((draft, "not on sale"), (many, "several copies"),
+                                   (twin, "same release"), ("x", "not a number"),
+                                   (999, "No current listing")):
+            name = self.write_file(f"listing_id,price\n{listing_id},5\n")
+            self.assertIn(reason, self.run_cli("bulk-upload", "change", name, "--yes", ok=False))
+        self.assertEqual(self.api.uploads, [])
+
+    def test_bulk_delete(self):
+        first, second = self.sell(1, 30), self.sell(2, 10)
+        self.run_cli("sync")
+        name = self.write_file(f"listing_id\n{first}\n")
+        self.assertIn("DELETE", self.run_cli("bulk-upload", "delete", name))
+        self.assertIn("1 of 1", self.run_cli("bulk-upload", "delete", name, "--yes"))
+        self.assertEqual(list(self.api.listings), [second])
+        name = self.write_file(f"listing_id\n{second}\n")
+        self.api.upload_finishes = False
+        output = self.run_cli("bulk-upload", "delete", name, "--yes", "--wait", "1")
+        self.assertIn("Don't upload it again", output)
+
     def add_order(self, number, status="Payment Received", seller="tester"):
         order_id = f"77-{number}"
         self.api.orders[order_id] = {

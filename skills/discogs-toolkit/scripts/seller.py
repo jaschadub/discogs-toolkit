@@ -3,15 +3,18 @@
 
 Works beside discogs.py and shares its login, database and backups. New listings are
 always created as drafts, so nothing goes on sale without the separate 'publish' command.
+The one exception is 'bulk-upload add', as Discogs puts those on sale by itself.
 Every command that changes Discogs previews first and needs --yes, and backs up all
 current listings before the first change. Order updates reach the buyer and can't be undone.
 """
 import argparse
 import csv
+import io
 import json
 import math
 import re
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -24,6 +27,7 @@ from discogs import (
 EDITABLE = ("For Sale", "Draft", "Expired")
 # Published listings of a new seller are Pending until Discogs has checked their identity.
 STATUSES = (*EDITABLE, "Pending")
+SHOWN = 20  # rows of a bulk file that a preview prints
 ORDER_STATUSES = (
     "New Order", "Buyer Contacted", "Invoice Sent", "Payment Pending", "Payment Received",
     "In Progress", "Shipped", "Refund Sent", "Cancelled (Non-Paying Buyer)",
@@ -737,6 +741,285 @@ def cmd_restore(args, db):
     cmd_sync(args, db)
 
 
+# ----------------------------------------------------------------- bulk files
+
+
+def wait_for(client, path, seconds):
+    """Discogs works through inventory files by itself. Return the job, finished or not."""
+    deadline, pause = time.time() + seconds, 2
+    while True:
+        job = client.get(path)
+        if job.get("finished_ts") or time.time() + pause > deadline:
+            return job
+        time.sleep(pause)
+        pause = min(pause * 2, 20)
+
+
+def cmd_bulk_export(args, db):
+    client, _ = connect(db)
+    target = Path(args.file).expanduser()
+    if target.exists() and not args.force:
+        raise Failure(f"{target} exists. Add --force to replace it.")
+    # This makes a file and leaves the listings alone, so it needs no backup.
+    headers, _ = client.send("POST", "/inventory/export", harmless=True)
+    path = "/inventory/export/" + headers["Location"].rstrip("/").rsplit("/", 1)[1]
+    progress("Discogs is preparing the file")
+    job = wait_for(client, path, args.wait)
+    if job.get("status") != "success":
+        raise Failure(f"The export is not ready: {job.get('status')}. 'bulk-status' shows when it is.")
+    content = client.send("GET", f"{path}/download")[1]
+    try:
+        target.write_bytes(content)
+    except OSError as error:
+        raise Failure(f"Cannot write {target}: {error}") from None
+    rows = sum(1 for _ in csv.DictReader(content.decode("utf-8-sig").splitlines(True)))
+    print(f"Wrote {rows} listings to {target}")
+
+
+def cmd_bulk_status(args, db):
+    client, _ = connect(db)
+    rows = []
+    for kind in ("upload", "export"):
+        for job in client.get(f"/inventory/{kind}", per_page=20)["items"]:
+            rows.append({"file": kind, "type": job.get("type"), "id": job["id"],
+                         "created": job.get("created_ts"), "finished": job.get("finished_ts"),
+                         "status": job.get("status"), "results": job.get("results")})
+    emit(args, rows, ["file", "type", "id", "created", "finished", "status", "results"])
+
+
+def read_bulk_rows(name):
+    try:
+        with open(Path(name).expanduser(), newline="", encoding="utf-8-sig") as handle:
+            reader = csv.DictReader(handle)
+            columns = reader.fieldnames or []
+            rows = list(reader)
+    except (OSError, UnicodeDecodeError, csv.Error) as error:
+        raise Failure(f"Cannot read {name}: {error}") from None
+    if not rows:
+        raise Failure(f"{name} has no rows")
+    if any(None in row for row in rows):
+        raise Failure(f"{name} has rows with more cells than the header. Put text with commas "
+                      "in quotation marks.")
+    return columns, rows
+
+
+def bulk_row(fields, release_id, listing_id=None):
+    """One listing in the form of Discogs' own inventory files."""
+    row = {
+        "release_id": release_id, "price": fields["price"], "media_condition": fields["condition"],
+        "sleeve_condition": fields.get("sleeve_condition") or "",
+        "comments": fields.get("comments") or "",
+        "accept_offer": "Y" if fields.get("allow_offers") else "N",
+        "location": fields.get("location") or "", "external_id": fields.get("external_id") or "",
+        "weight": weight_or_blank(fields.get("weight")),
+        "format_quantity": weight_or_blank(fields.get("format_quantity")),
+    }
+    return row if listing_id is None else {"listing_id": listing_id, **row}
+
+
+def weight_or_blank(value):
+    """Listings can say 'auto' where a file only takes a number."""
+    return value if isinstance(value, int) else ""
+
+
+def write_csv(rows):
+    out = io.StringIO()
+    writer = csv.DictWriter(out, list(rows[0]))
+    writer.writeheader()
+    writer.writerows(rows)
+    content = out.getvalue().encode()
+    if len(content) > 10_000_000:
+        raise Failure("Discogs takes files up to 10 MB. Split this one.")
+    return content
+
+
+def plan_bulk_add(args, client, username, db):
+    columns, rows = read_bulk_rows(args.file)
+    unknown = set(columns) - set(CSV_COLUMNS)
+    if unknown:
+        raise Failure(f"Unknown column(s) {', '.join(map(str, unknown))}. "
+                      f"Use: {', '.join(CSV_COLUMNS)}")
+    bodies = [parse_draft(row, f"Row {number}") for number, row in enumerate(rows, 1)]
+    if any(body["quantity"] > 1 for body in bodies):
+        raise Failure("Discogs' bulk files don't document a quantity. Use 'draft --file' for "
+                      "listings with several copies.")
+    currency = seller_currency(client, username, db, bodies[0]["release_id"])
+    plan = []
+    for body in bodies[:SHOWN]:
+        # Real titles show at once when a column has slipped.
+        data = client.get(f"/releases/{body['release_id']}")
+        plan.append(f"PUT ON SALE {artist_credit(data.get('artists'))} - {data['title']} "
+                    f"[{body['release_id']}]: {money(body['price'], currency)}, media "
+                    f"{body['condition']}, sleeve {body.get('sleeve_condition', 'not given')}")
+    total = money(sum(b["price"] for b in bodies), currency)
+    return bodies, plan, f"{len(bodies)} listings go ON SALE AT ONCE, not as drafts. Total {total}."
+
+
+def plan_bulk_change(args, db):
+    columns, rows = read_bulk_rows(args.file)
+    if "listing_id" not in columns:
+        raise Failure("The file needs a listing_id column, as 'bulk-export' writes it")
+    names = {"price": "price", "media_condition": "condition",
+             "sleeve_condition": "sleeve_condition", "comments": "comments",
+             "accept_offer": "allow_offers", "location": "location", "external_id": "external_id",
+             "weight": "weight", "format_quantity": "format_quantity"}
+    changes = {}
+    for number, row in enumerate(rows, 1):
+        try:
+            listing_id = (row["listing_id"] or "").strip()
+            if not listing_id.isdigit():
+                raise Failure("listing_id is missing or not a number")
+            if int(listing_id) in changes:
+                raise Failure(f"listing {listing_id} is in the file twice")
+            new = {}
+            for column, field in names.items():
+                text = (row.get(column) or "").strip()
+                if not text:
+                    continue  # an empty cell leaves the listing as it is
+                if field == "price":
+                    new[field] = positive(text, "price")
+                elif field in ("condition", "sleeve_condition"):
+                    new[field] = parse_grade(text, SLEEVES) if "sleeve" in field else parse_grade(text)
+                elif field == "allow_offers":
+                    if text.upper() not in ("Y", "N"):
+                        raise Failure("accept_offer must be Y or N")
+                    new[field] = text.upper() == "Y"
+                elif field in ("weight", "format_quantity"):
+                    new[field] = whole(text, column)
+                else:
+                    new[field] = text
+            changes[int(listing_id)] = new
+        except Failure as error:
+            raise Failure(f"Row {number}: {error}") from None
+    plan, wanted = [], {}
+    for row in select_listings(db, changes):
+        old = listing_fields(json.loads(row["raw"]))
+        new = {k: v for k, v in changes[row["listing_id"]].items() if v != old[k]}
+        if not new:
+            continue
+        copies = db.execute("SELECT COUNT(*) FROM listings WHERE release_id = ?",
+                            (row["release_id"],)).fetchone()[0]
+        reason = ("is not on sale, and a bulk change would put it on sale"
+                  if row["status"] != "For Sale" else
+                  "has several copies, and a bulk change could reset that" if old["quantity"] > 1
+                  else "is one of several listings of the same release, and Discogs may change "
+                  "the wrong one" if copies > 1 else None)
+        if reason:
+            raise Failure(f"Listing {row['listing_id']} {reason}. Take it out of the file and "
+                          "use 'price' or 'edit' for it.")
+        wanted[row["listing_id"]] = new
+        plan.append(f"[{row['listing_id']}] {row['title']}: " + ", ".join(
+            f"{LABELS.get(k, k)} {show(k, old[k], row['currency'])} -> "
+            f"{show(k, v, row['currency'])}" for k, v in new.items()))
+    return wanted, plan
+
+
+def plan_bulk_delete(args, db):
+    columns, rows = read_bulk_rows(args.file)
+    if "listing_id" not in columns:
+        raise Failure("The file needs a listing_id column")
+    wanted = read_ids([(row["listing_id"] or "").strip() or "missing" for row in rows])
+    return wanted, [f"DELETE listing [{r['listing_id']}] {r['title']}, {r['status']}, "
+                    f"{money(r['price'], r['currency'])}" for r in select_listings(db, wanted)]
+
+
+def cmd_bulk_upload(args, db):
+    client, username = connect(db)
+    summary = None
+    if args.action == "add":
+        wanted, plan, summary = plan_bulk_add(args, client, username, db)
+    elif args.action == "change":
+        wanted, plan = plan_bulk_change(args, db)
+    else:
+        wanted, plan = plan_bulk_delete(args, db)
+    if not wanted:
+        print("Nothing to change.")
+        return
+    if len(wanted) > args.max:
+        raise Failure(f"This would {args.action} {len(wanted)} listings, over the limit of "
+                      f"{args.max}. Pass --max {len(wanted)} if that is intended.")
+    for line in plan[:SHOWN]:
+        print(f"  {line}")
+    if len(wanted) > SHOWN:
+        print(f"  ... and {len(wanted) - SHOWN} more")
+    if summary:
+        print(summary)
+    if not args.yes:
+        print(f"Nothing changed. This is a preview of {len(wanted)} listing(s) to {args.action}: "
+              "add --yes to apply. Try a file with two or three rows first.")
+        return
+
+    old = {r["listing_id"]: listing_fields(json.loads(r["raw"]))
+           for r in db.execute("SELECT listing_id, raw FROM listings")}
+    before = backup_listings(client, username, db, f"bulk {args.action}")
+    if args.action == "add":
+        rows = [bulk_row(body, body["release_id"]) for body in wanted]
+    else:
+        for listing_id in wanted:
+            if listing_id not in before or not same_listing(listing_fields(before[listing_id]),
+                                                            old[listing_id]):
+                raise Failure(f"Listing {listing_id} changed or sold on Discogs since the last "
+                              "sync. Nothing was changed. Preview again.")
+        rows = [{"listing_id": i} for i in wanted]
+        if args.action == "change":
+            # Every column is sent, so that none can be taken for cleared.
+            rows = [bulk_row({**listing_fields(before[i]), **new}, before[i]["release"]["id"], i)
+                    for i, new in wanted.items()]
+    headers, _ = client.send("POST", f"/inventory/upload/{args.action}", csv_file=write_csv(rows))
+    number = headers["Location"].rstrip("/").rsplit("/", 1)[1]
+    print(f"Uploaded {len(rows)} rows as file {number}. Discogs is working through it.")
+    job = wait_for(client, f"/inventory/upload/{number}", args.wait)
+    if not job.get("finished_ts"):
+        print("It isn't finished yet. Don't upload it again: look at 'bulk-status', and run "
+              "'sync' once it has finished.")
+        return
+    print(f"Discogs finished: {job.get('status')}. {job.get('results') or ''}".rstrip())
+    after = read_inventory(client, username)
+    store_inventory(db, after)
+    report_bulk(args.action, db, wanted, before, after)
+
+
+def report_bulk(action, db, wanted, before, after):
+    """Compare the inventory with what was asked for, instead of trusting the file's status."""
+    new_ids, gone = after.keys() - before.keys(), before.keys() - after.keys()
+    done, extra = 0, set()
+    with db:
+        if action == "add":
+            done = len(new_ids)
+            for i in sorted(new_ids):
+                log_listing(db, "listing added in bulk", i, after[i]["release"]["id"],
+                            after[i]["release"].get("description"), None, listing_fields(after[i]))
+        for i, raw in before.items():
+            was = listing_fields(raw)
+            title, release_id = raw["release"].get("description"), raw["release"]["id"]
+            if action == "delete" and i in wanted:
+                if i in gone:
+                    done += 1
+                    log_listing(db, "listing deleted", i, release_id, title, raw, None)
+                continue
+            if i in gone:
+                extra.add(i)
+                continue
+            expected = {**was, **(wanted[i] if action == "change" and i in wanted else {})}
+            now_is = listing_fields(after[i])
+            if same_listing(now_is, expected):
+                if expected != was:
+                    done += 1
+                    log_listing(db, "listing edited", i, release_id, title, was, now_is)
+            elif action != "change" or i not in wanted:
+                extra.add(i)
+        if action != "add":
+            extra |= new_ids
+    print(f"Checked: {done} of {len(wanted)} listing(s) are as asked.")
+    if done < len(wanted):
+        print("Discogs can take up to an hour. Run 'sync' later and look again before you "
+              "upload anything twice.")
+    if extra:
+        print("OTHER LISTINGS ALSO CHANGED, SOLD OR APPEARED: "
+              f"{', '.join(map(str, sorted(extra)[:SHOWN]))}. The backup from before the upload "
+              "can put them back with 'restore'.")
+
+
 # --------------------------------------------------------------------- orders
 
 
@@ -970,6 +1253,18 @@ def build_parser():
     sub = command("restore", cmd_restore, "Put listings back to how a backup has them", edit=50)
     sub.add_argument("file", help="a file name from 'discogs.py backup --list'")
     sub.add_argument("ids", nargs="*", help="only these listing ids")
+
+    sub = command("bulk-export", cmd_bulk_export, "Save Discogs' own CSV file of your inventory")
+    sub.add_argument("file")
+    sub.add_argument("--force", action="store_true", help="replace the file if it exists")
+    sub.add_argument("--wait", type=int, default=300, help="seconds to wait for Discogs (300)")
+    sub = command("bulk-upload", cmd_bulk_upload,
+                  "Add, change or delete many listings with one CSV file", edit=100)
+    sub.add_argument("action", choices=["add", "change", "delete"],
+                     help="add puts the listings on sale at once")
+    sub.add_argument("file")
+    sub.add_argument("--wait", type=int, default=300, help="seconds to wait for Discogs (300)")
+    command("bulk-status", cmd_bulk_status, "Show recent bulk files and their results", output=True)
 
     sub = command("orders", cmd_orders, "List your orders, newest first", output=True)
     sub.add_argument("--to-ship", action="store_true",

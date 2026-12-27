@@ -2,7 +2,7 @@
 
 Commands here run as `python3 scripts/seller.py COMMAND`, shortened to `seller`. The login and database are shared with `discogs.py`. Discogs refuses listings, drafts included, until the user's seller settings are complete: "Please complete your Seller Settings before listing items for sale." If they think they are done, have them check the shipping policy, which can only be added after the Seller Terms are saved, the PayPal connection, and agreeing to the Seller Policy. The page is https://www.discogs.com/settings/seller. A new seller's published listings stay Pending until Discogs has checked their identity. `seller listings --status Pending` shows them. They can't be edited, repriced or unpublished until then, and `check` leaves them out.
 
-New listings are always private drafts. Only `publish` puts something on sale.
+New listings are private drafts, and `publish` puts them on sale. The one exception is `bulk-upload add`, which puts a whole file on sale at once.
 
 ## List records from photos
 
@@ -50,6 +50,25 @@ For many records, write a CSV file and use `seller draft --file FILE.csv`. The c
 All of them preview first, and back up every current listing before the first change. If a listing sold or changed since the last sync, nothing is changed: preview again. `discogs.py backup --list` shows collection and listing backups together.
 
 `restore` puts back prices and details, including whether a listing was on sale. A deleted listing comes back as a draft. Listings that sold are left alone.
+
+## Bulk files, for large inventories
+
+One file replaces thousands of single requests. For fewer than about 100 listings, use `draft --file`, `price` and `edit` instead: they are safer.
+
+| Task | Command |
+| :- | :- |
+| Save the whole inventory as a CSV file | `bulk-export FILE.csv` |
+| Add listings | `bulk-upload add FILE.csv` |
+| Change listings | `bulk-upload change FILE.csv` |
+| Delete listings | `bulk-upload delete FILE.csv` |
+| See how recent files went | `bulk-status` |
+
+- `add` takes the same columns as `draft --file`, except `quantity`. **Discogs puts these listings on sale at once, without a draft step.** Say so plainly and get a yes for exactly that.
+- `change` and `delete` need a `listing_id` column. Start from a `bulk-export` file, and run `sync` first. In `change`, an empty cell leaves that detail alone, so use `edit` to clear one. Columns such as artist and title are ignored.
+- `change` refuses listings that aren't on sale, have several copies, or share a release with another listing, because Discogs may handle those wrongly. Change those with `price` or `edit`. Changed listings may count as newly posted.
+- Start with a file of two or three rows, check the result on Discogs, and only then send the rest. More than 100 rows needs `--max`.
+- Before an upload, every current listing is backed up. Afterwards the script reads the inventory again and says how many listings are as asked, and whether any others changed. Pass on any warning.
+- If Discogs is still working when the command ends, don't upload the file again. Check `bulk-status`, then `sync`. Discogs says it can take up to an hour.
 
 ## Orders
 

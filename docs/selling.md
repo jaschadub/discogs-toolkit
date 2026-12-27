@@ -26,7 +26,7 @@ Then ask your assistant, for example:
 1. Send photos that show the exact pressing: the label, spine or barcode as well as the cover. Give the grade of the record and sleeve yourself, because photos don't show enough.
 2. You get a suggested price, what it's based on, and the payout after the Discogs fee.
 3. Once you approve, the listing is created as a **draft** that only you can see.
-4. It goes on sale only when you ask for it to be published.
+4. It goes on sale only when you ask for it to be published. The one exception is a [bulk upload](#large-inventories).
 
 For a whole crate, your assistant can prepare a CSV file and create the drafts in one go. The columns are the same as in Discogs' own inventory files.
 
@@ -45,6 +45,16 @@ Listings that are priced reasonably but unsold for 180 days are flagged as not m
 Discogs' API has no past sales. They come from the public page of each release, so they are only used when your assistant can open web pages.
 
 Discogs treats a listing with a new price as newly posted.
+
+## Large inventories
+
+For hundreds or thousands of listings, your assistant can use Discogs' own CSV files: save your whole inventory to a file, or add, change or delete many listings with one upload.
+
+- **Added listings go on sale at once.** Discogs doesn't make drafts from these files. To check them first, ask for drafts instead, which are created one at a time.
+- You see a preview first, and all your current listings are backed up before an upload.
+- Afterwards your inventory is read again and compared with what you asked for, and you're told if anything else changed.
+- Try it with two or three listings first.
+- Listings that aren't on sale, have several copies, or share a release with another of your listings are left out of bulk changes, because Discogs may handle those wrongly. They can be changed one at a time.
 
 ## Orders
 
@@ -79,6 +89,10 @@ python3 skills/discogs-toolkit/scripts/seller.py COMMAND
 | `price LISTING_ID:PRICE ...` | Change prices |
 | `edit LISTING_ID ...` | Change condition, comments, location, offers or quantity |
 | `publish`, `unpublish`, `delete` | Put on sale, take off sale, or delete |
+| `bulk-export FILE.csv` | Save your whole inventory as Discogs' own CSV file |
+| `bulk-upload add FILE.csv` | Add many listings, which go on sale at once |
+| `bulk-upload change FILE.csv`, `bulk-upload delete FILE.csv` | Change or delete many listings |
+| `bulk-status` | Show how recent files went |
 | `orders`, `orders --to-ship` | List your orders, or only the paid ones that haven't shipped |
 | `order ORDER_ID` | Show an order with its address and messages |
 | `order-update ORDER_ID ...` | Change the status, send a message, set shipping or add tracking |

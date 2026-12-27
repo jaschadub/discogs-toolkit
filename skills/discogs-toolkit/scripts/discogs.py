@@ -26,7 +26,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 API = os.environ.get("DISCOGS_API", "https://api.discogs.com").rstrip("/")
 USER_AGENT = f"DiscogsToolkit/{VERSION}"
 PER_PAGE = 100
@@ -172,7 +172,13 @@ class Client:
         self.suggestions_work = True
 
     def request(self, method, path, params=None, body=None):
-        if method != "GET" and not self.backup_made:
+        raw = self.send(method, path, params, body)[1]
+        return json.loads(raw) if raw.strip() else None
+
+    def send(self, method, path, params=None, body=None, csv_file=None, harmless=False):
+        """Return the response's headers and content. Only a request that changes nothing in the
+        account may be called harmless, which lets it through without a backup."""
+        if method != "GET" and not self.backup_made and not harmless:
             raise Failure("Refusing to change Discogs without a backup")
         url = API + path
         params = {k: v for k, v in (params or {}).items() if v is not None}
@@ -187,6 +193,12 @@ class Client:
         if body is not None:
             data = json.dumps(body).encode()
             headers["Content-Type"] = "application/json"
+        if csv_file is not None:
+            mark = "----discogs-toolkit-" + hashlib.sha256(csv_file).hexdigest()[:32]
+            headers["Content-Type"] = f"multipart/form-data; boundary={mark}"
+            data = (f'--{mark}\r\nContent-Disposition: form-data; name="upload"; '
+                    'filename="inventory.csv"\r\nContent-Type: text/csv\r\n\r\n').encode()
+            data += csv_file + f"\r\n--{mark}--\r\n".encode()
 
         for attempt in range(6):
             if self.pause:
@@ -197,8 +209,7 @@ class Client:
             try:
                 with self.opener.open(request, timeout=60) as response:
                     self._throttle(response.headers)
-                    raw = response.read()
-                    return json.loads(raw) if raw.strip() else None
+                    return response.headers, response.read()
             except urllib.error.HTTPError as error:
                 message = self._message(error)
                 self._throttle(error.headers)

@@ -49,7 +49,7 @@ When the user sends photos of records, or asks whether a price is good, read [re
 
 ## Selling
 
-When the user wants to sell records, price them for sale, review their Discogs listings, or handle orders and buyers, read [references/selling.md](references/selling.md) first. It uses a second script, `scripts/seller.py`. New listings are always drafts, and putting them on sale needs its own approval. Changing an order or messaging a buyer can't be undone, so each one needs approval of the exact text.
+When the user wants to sell records, price them for sale, review their Discogs listings, or handle orders and buyers, read [references/selling.md](references/selling.md) first. It uses a second script, `scripts/seller.py`. New listings are drafts, and putting them on sale needs its own approval. The exception is `bulk-upload add`, which puts a whole file on sale at once. Changing an order or messaging a buyer can't be undone, so each one needs approval of the exact text.
 
 ## Analyze
 

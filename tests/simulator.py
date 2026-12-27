@@ -1,5 +1,7 @@
 """A simulated Discogs API, and the base class for tests that run the command line against it."""
 import copy
+import csv
+import io
 import json
 import os
 import subprocess
@@ -53,6 +55,9 @@ class Discogs:
         self.unverified = False  # a new seller, whose published listings stay Pending
         self.listings = {}
         self.orders = {}
+        self.uploads = []
+        self.upload_side_effect = None
+        self.upload_finishes = True
         self.entries = []
         self.messages = []
 
@@ -89,6 +94,8 @@ class Discogs:
         if parts[:2] == ["marketplace", "fee"]:
             assert "." in parts[2], "Discogs answers 404 to a price without decimals"
             return 200, {"value": round(float(parts[2]) * 0.09, 2), "currency": parts[3]}
+        if parts[0] == "inventory":
+            return self.inventory_file(method, parts[1:], body)
         if parts[:2] == ["marketplace", "orders"]:
             return self.order(method, parts[2:], query, body)
         if parts[0] in ("artists", "labels"):
@@ -167,6 +174,36 @@ class Discogs:
             item.update(body)
         return 204, None
 
+    def inventory_file(self, method, rest, body):
+        job = {"id": 9, "status": "success", "finished_ts": "2026-12-27", "created_ts": "2026-12-27",
+               "results": f"{len(self.uploads)} files"}
+        if method == "GET":
+            if rest[2:] == ["download"]:
+                return 200, b"listing_id,comments\r\n501,\"two\r\nlines\"\r\n"
+            if not self.upload_finishes:
+                job.update(finished_ts=None, status="pending")
+            return 200, job if rest[1:] else {"items": [job]}
+        if rest[0] == "upload":
+            rows = list(csv.DictReader(io.StringIO(body)))
+            self.uploads.append((rest[1], rows))
+            for row in rows:
+                if rest[1] == "delete":
+                    del self.listings[int(row["listing_id"])]
+                    continue
+                fields = {
+                    "price": float(row["price"]), "condition": row["media_condition"],
+                    "sleeve_condition": row["sleeve_condition"] or None, "status": "For Sale",
+                    "comments": row["comments"], "allow_offers": row["accept_offer"] == "Y",
+                    "location": row["location"], "external_id": row["external_id"]}
+                if rest[1] == "add":
+                    self.listing("POST", [], {"release_id": int(row["release_id"]), **fields})
+                else:
+                    fields["price"] = {"value": fields["price"], "currency": self.currency}
+                    self.listings[int(row["listing_id"])].update(fields)
+            if self.upload_side_effect:
+                self.upload_side_effect()
+        return 200, {"Location": f"https://api.discogs.com/inventory/{rest[0]}/9"}
+
     def order(self, method, rest, query, body):
         if not rest:
             status = query.get("status", [None])[0]
@@ -238,7 +275,11 @@ class SimulatorTest(unittest.TestCase):
         class Handler(BaseHTTPRequestHandler):
             def serve(self):
                 length = int(self.headers.get("Content-Length") or 0)
-                body = json.loads(self.rfile.read(length)) if length else None
+                body = self.rfile.read(length) if length else None
+                if body and "multipart" in self.headers["Content-Type"]:
+                    body = body.decode().split("\r\n\r\n", 1)[1].rsplit("\r\n--", 1)[0]
+                elif body:
+                    body = json.loads(body)
                 url = urlparse(self.path)
                 api.log.append((self.command, url.path, body))
                 api.times.append(time.time())
@@ -251,7 +292,10 @@ class SimulatorTest(unittest.TestCase):
                 self.send_response(status)
                 if status == 302:
                     self.send_header("Location", "http://127.0.0.1:1/stolen")
-                raw = json.dumps(copy.deepcopy(data)).encode() if data is not None else b""
+                if isinstance(data, dict) and "Location" in data:
+                    self.send_header("Location", data["Location"])
+                raw = data if isinstance(data, bytes) else (
+                    json.dumps(copy.deepcopy(data)).encode() if data is not None else b"")
                 self.send_header("Content-Length", str(len(raw)))
                 self.send_header("X-Discogs-Ratelimit-Remaining", "50")
                 if status == 429 and api.retry_after:
