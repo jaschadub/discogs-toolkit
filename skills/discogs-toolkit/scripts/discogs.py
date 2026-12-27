@@ -26,7 +26,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "1.5.1"
+VERSION = "1.6.0"
 API = os.environ.get("DISCOGS_API", "https://api.discogs.com").rstrip("/")
 USER_AGENT = f"DiscogsToolkit/{VERSION}"
 PER_PAGE = 100
@@ -44,6 +44,10 @@ GRADES = {
     "F": "Fair (F)",
     "P": "Poor (P)",
 }
+
+
+SANDBOX_HINT = ("If your assistant runs commands in a sandbox, approve running this one outside it, "
+                "or see references/setup.md")
 
 
 class Failure(Exception):
@@ -224,6 +228,8 @@ class Client:
                     hint = ". This environment's network settings must allow api.discogs.com"
                 elif method != "GET":
                     hint = ". The change may or may not have been saved: run 'sync' to check"
+                else:
+                    hint = f". {SANDBOX_HINT}"
                 raise Failure(f"Could not reach Discogs: {reason}{hint}") from None
         raise Failure("Discogs kept rate limiting this client. Try again in a few minutes.")
 
@@ -340,7 +346,11 @@ def on_network_drive(folder):
 def run_command(args):
     """Run with the database in place, or on a local copy that is saved back afterwards."""
     path = db_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise Failure(f"Can't create the data folder {path.parent}: {error.strerror}. "
+                      f"{SANDBOX_HINT}.") from None
     if not on_network_drive(path.parent):
         db = open_db(path)
         try:
@@ -1871,6 +1881,8 @@ def main(parser):
     except Failure as error:
         sys.exit(f"Error: {error}")
     except sqlite3.OperationalError as error:
+        if not os.access(db_path().parent, os.W_OK):
+            sys.exit(f"Error: can't write to {db_path().parent}. {SANDBOX_HINT}.")
         sys.exit(f"Error: local database {db_path()}: {error}. If this was an edit, the last "
                  "change may be on Discogs but not in the local copy. Run 'sync' to catch up.")
     except BrokenPipeError:

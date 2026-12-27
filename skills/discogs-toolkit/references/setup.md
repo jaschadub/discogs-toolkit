@@ -21,6 +21,38 @@ Give them the command with the real path to this skill's folder filled in. The t
 
 The token is the one from "Generate new token". The Consumer Key and Consumer Secret of a Discogs application do not work here.
 
+## In a sandbox
+
+Some assistants run commands without network access, or let them write only to the project folder. The scripts need:
+
+- network access to `api.discogs.com`
+- to write to `~/.local/share/discogs-toolkit` and `~/.cache/discogs-toolkit`, and to a backup folder kept elsewhere
+- to read `~/.config/discogs-toolkit`
+
+The simplest way is for the user to approve the command when their assistant asks to run it outside the sandbox. To allow it for good in Codex, the user can create the first two folders and add this to `~/.codex/config.toml`. If they already have a `default_permissions` or `[features]` entry, merge the two instead of adding a second one:
+
+```toml
+default_permissions = "discogs"
+
+[features]
+network_proxy = true
+
+[permissions.discogs]
+extends = ":workspace"
+
+[permissions.discogs.filesystem]
+"~/.local/share/discogs-toolkit" = "write"
+"~/.cache/discogs-toolkit" = "write"
+
+[permissions.discogs.network]
+enabled = true
+
+[permissions.discogs.network.domains]
+"api.discogs.com" = "allow"
+```
+
+This applies to everything Codex runs, not only to these scripts.
+
 ## Where data is kept
 
 The database is `~/.local/share/discogs-toolkit/collection.db`. Set `DISCOGS_HOME` to keep it in another folder. In a cloud session, point it at storage that outlives the session, or change history and fetched prices are lost. The collection itself is always safe on Discogs.

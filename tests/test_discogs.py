@@ -321,6 +321,14 @@ class DiscogsTest(SimulatorTest):
         self.assertIn("waiting 6s", self.run_cli("sync"))
         self.assertGreater(time.time() - started, 6)
 
+    def test_blocked_by_a_sandbox(self):
+        blocked = Path(self.home.name) / "file"
+        blocked.write_text("")
+        self.extra_env = {"DISCOGS_HOME": str(blocked / "data")}
+        self.assertIn("sandbox", self.run_cli("status", ok=False))
+        self.extra_env = {"DISCOGS_API": "http://127.0.0.1:1"}
+        self.assertIn("sandbox", self.run_cli("sync", ok=False))
+
     def test_data_from_before_the_rename_stays_in_use(self):
         base = Path(self.home.name)
         self.extra_env = {"DISCOGS_HOME": "", "XDG_DATA_HOME": str(base / "data")}

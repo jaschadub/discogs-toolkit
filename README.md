@@ -33,18 +33,32 @@ An agent skill to track, search, edit and analyze your [Discogs](https://www.dis
 
 You need Python 3.9 or later. There are no packages to install.
 
-In Claude Code:
+**Any assistant**, with Node.js installed:
 
 ```
-/plugin marketplace add jaschadub/discogs-toolkit
-/plugin install discogs-toolkit@discogs-toolkit
+npx skills add jaschadub/discogs-toolkit -g
 ```
+
+This uses the open source [skills](https://github.com/vercel-labs/skills) installer, which finds the assistants you have. It covers Codex, OpenCode, Cursor, Pi, Gemini CLI, GitHub Copilot CLI and many others. It sends anonymous usage statistics unless you set `DISABLE_TELEMETRY=1`.
+
+**With the assistant's own installer:**
+
+| Assistant | Install |
+| :- | :- |
+| Codex | `codex plugin marketplace add jaschadub/discogs-toolkit`, then `codex plugin add discogs-toolkit@discogs-toolkit` |
+| Pi | `pi install git:github.com/jaschadub/discogs-toolkit` |
+| Gemini CLI | `gemini skills install https://github.com/jaschadub/discogs-toolkit --path skills/discogs-toolkit` |
+| GitHub Copilot CLI | `copilot plugin marketplace add jaschadub/discogs-toolkit`, then `copilot plugin install discogs-toolkit@discogs-toolkit` |
+| Claude Code | `/plugin marketplace add jaschadub/discogs-toolkit`, then `/plugin install discogs-toolkit@discogs-toolkit` |
+| claude.ai | Customize > Plugins > Add > Add marketplace, then enter `https://github.com/jaschadub/discogs-toolkit` |
+
+**By hand:** copy the `skills/discogs-toolkit` folder to `~/.agents/skills/`, which OpenCode, Cursor, Codex, Pi, Gemini CLI and Copilot CLI all read. For another assistant that supports `SKILL.md` files, copy it to that assistant's skills folder.
+
+Use one method only, or the skill can show up twice. Start a new session afterwards.
 
 If you installed it under its old name, Discogs Collection, uninstall that first. Your token, database and backups are kept.
 
-On claude.ai, go to Customize > Plugins > Add > Add marketplace and enter `https://github.com/jaschadub/discogs-toolkit`.
-
-For any other assistant that reads `SKILL.md` files and can run Python, copy the `skills/discogs-toolkit` folder into its skills folder.
+What your assistant can do depends on the assistant and its model: photos need a model that can read images, and past sale prices need a tool that can open web pages. If it runs commands in a sandbox, as Codex does, see [sandboxes](skills/discogs-toolkit/references/setup.md#in-a-sandbox).
 
 ## Connect your account
 

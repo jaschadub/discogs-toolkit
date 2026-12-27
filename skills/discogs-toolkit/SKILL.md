@@ -1,6 +1,8 @@
 ---
 name: discogs-toolkit
 description: Track, search, edit and analyze the user's Discogs record collection and wantlist. Use for questions about records, vinyl, CDs or tapes they own or want, such as "do I own this", "what should I play", "how many jazz LPs do I have", "what is my collection worth" or "what changed", for photos of record covers, labels, barcodes or price tags, for checking whether a price in a shop is good while digging, for listing records for sale, pricing them or checking the prices of a seller's inventory, and for adding, removing, moving, rating, grading or annotating records on Discogs.
+license: MIT
+compatibility: Needs Python 3.9 or later and network access to api.discogs.com.
 ---
 
 # Discogs toolkit
@@ -20,6 +22,8 @@ The script keeps a copy of the collection in a local SQLite database. Searching 
 1. Run `discogs status`. It shows the account, the last sync, and the folder and field names to use in other commands.
 2. If there is no token, follow [references/setup.md](references/setup.md). Never ask the user to paste the token into the chat.
 3. Run `discogs sync` if it has never run, if the last sync is over a day old, or if the user has changed something on the Discogs site. It takes one request per 100 records.
+
+The scripts need to reach api.discogs.com and to write to their data folder in the home folder. If a sandbox blocks either, ask the user to approve running the command outside it, or see "In a sandbox" in [references/setup.md](references/setup.md).
 
 ## Look things up
 
