@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import sqlite3
 import sys
@@ -26,7 +27,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 API = os.environ.get("DISCOGS_API", "https://api.discogs.com").rstrip("/")
 USER_AGENT = f"DiscogsToolkit/{VERSION}"
 PER_PAGE = 100
@@ -89,14 +90,34 @@ def token_file():
     return own_folder(base) / "token"
 
 
+RELAY = (
+    "Assistant: give the user both steps, with the link and the full command. In a cloud "
+    "session, give the steps under 'In a cloud session' in references/setup.md instead."
+)
+
+
+def login_steps():
+    """What the user has to do, with this script's real path, ready to be passed on as it is."""
+    if os.name == "nt":
+        command = f'python "{Path(__file__).resolve()}" login'
+    else:
+        command = f"python3 {shlex.quote(str(Path(__file__).resolve()))} login"
+    return (
+        '1. Open https://www.discogs.com/settings/developers and choose "Generate new token". '
+        "The Consumer Key and Consumer Secret don't work here.\n"
+        "2. Run this in your own terminal and paste the token at the hidden prompt, "
+        f"not into the chat:\n\n   {command}\n"
+    )
+
+
 def load_token():
     token = os.environ.get("DISCOGS_TOKEN", "").strip()
     if not token and token_file().is_file():
         token = token_file().read_text().strip()
     if not token:
         raise Failure(
-            "No Discogs token. Create one at https://www.discogs.com/settings/developers, "
-            "then run the 'login' command in your own terminal or set DISCOGS_TOKEN."
+            "No Discogs token is saved yet. The user needs to do this once:\n\n"
+            f"{login_steps()}\n{RELAY}"
         )
     return token
 
@@ -226,7 +247,7 @@ class Client:
                     time.sleep(2**attempt)
                     continue
                 if error.code == 401:
-                    message += " (check that the token is valid)"
+                    message += f"\nDiscogs did not accept the token. To replace it:\n\n{login_steps()}\n{RELAY}"
                 raise ApiError(error.code, message) from None
             except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
                 reason = getattr(error, "reason", error)
@@ -584,7 +605,8 @@ def emit(args, rows, columns, footer=None):
 
 def cmd_login(args, db):
     if not sys.stdin.isatty():
-        raise Failure("Run 'login' yourself in a terminal, so the token stays out of the chat.")
+        raise Failure("Only the user can run 'login', in their own terminal, so that the token "
+                      f"stays out of the chat:\n\n{login_steps()}")
     token = getpass.getpass("Discogs personal access token: ").strip()
     identity = Client(token).get("/oauth/identity")
     path = token_file()

@@ -6,7 +6,7 @@ import time
 import unittest
 from pathlib import Path
 
-from simulator import NM, VGP, SimulatorTest
+from simulator import NM, SCRIPTS, VGP, SimulatorTest
 
 
 class DiscogsTest(SimulatorTest):
@@ -269,8 +269,13 @@ class DiscogsTest(SimulatorTest):
         self.assertIn("--force", self.run_cli("export", str(target), ok=False))
 
     def test_errors(self):
-        self.assertIn("No Discogs token", self.run_cli("sync", token="", ok=False))
-        self.assertIn("token is valid", self.run_cli("sync", token="bad", ok=False))
+        for token, reason in (("", "No Discogs token"), ("bad", "did not accept the token")):
+            output = self.run_cli("sync", token=token, ok=False)
+            self.assertIn(reason, output)
+            # The assistant repeats this, so it must hold everything the user needs.
+            self.assertIn("https://www.discogs.com/settings/developers", output)
+            self.assertRegex(output, r"python3? .*discogs\.py['\"]? login")
+            self.assertIn(str(SCRIPTS.resolve()), output)
         self.assertIn("Run 'sync' first", self.run_cli("search", "x", ok=False))
         self.api.fail_next = [500]
         self.run_cli("sync")

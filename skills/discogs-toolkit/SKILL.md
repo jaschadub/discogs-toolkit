@@ -20,7 +20,7 @@ The script keeps a copy of the collection in a local SQLite database. Searching 
 ## Start
 
 1. Run `discogs status`. It shows the account, the last sync, and the folder and field names to use in other commands.
-2. If there is no token, follow [references/setup.md](references/setup.md). Never ask the user to paste the token into the chat.
+2. If there is no token, the script prints the steps for the user. Pass on all of them, not a summary: the link to create a token, and the full login command with its real path in a code block, ready to copy. In a cloud session, give the steps in [references/setup.md](references/setup.md) instead. Say you'll answer their question once they've done it, and then answer it without being asked again. Never ask the user to paste the token into the chat.
 3. Run `discogs sync` if it has never run, if the last sync is over a day old, or if the user has changed something on the Discogs site. It takes one request per 100 records.
 
 The scripts need to reach api.discogs.com and to write to their data folder in the home folder. If a sandbox blocks either, ask the user to approve running the command outside it, or see "In a sandbox" in [references/setup.md](references/setup.md).

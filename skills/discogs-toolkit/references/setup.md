@@ -10,7 +10,7 @@ The user runs this in their own terminal and pastes the token at the hidden prom
 python3 /full/path/to/discogs-toolkit/scripts/discogs.py login
 ```
 
-Give them the command with the real path to this skill's folder filled in. The token is saved to `~/.config/discogs-toolkit/token`, readable only by them. Setting the `DISCOGS_TOKEN` environment variable also works, and takes priority.
+Without a token, every command that needs one prints this command with its real path filled in. Give the user that command and the link above, not just a mention of "the login command". The token is saved to `~/.config/discogs-toolkit/token`, readable only by them. Setting the `DISCOGS_TOKEN` environment variable also works, and takes priority.
 
 ## In a cloud session
 
